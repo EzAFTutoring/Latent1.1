@@ -19,15 +19,40 @@ data class Sticker(
 
 enum class Corner { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
 
-enum class TimerStyle(val label: String) { PILL("Pill"), BOLD("Bold"), MINIMAL("Minimal") }
+enum class TimerStyle(val label: String) { CLASSIC("Classic"), PILL("Pill"), BOLD("Bold"), MINIMAL("Minimal") }
+
+/** Bundled fonts (open licence): a soft serif for numbers and a typewriter mono for labels. */
+object Fonts {
+    var serif: Typeface = Typeface.SERIF
+        private set
+    var mono: Typeface = Typeface.MONOSPACE
+        private set
+    var monoMedium: Typeface = Typeface.MONOSPACE
+        private set
+
+    fun init(context: android.content.Context) {
+        runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, com.pierre.lapse.R.font.instrument_serif_regular) }
+            .getOrNull()?.let { serif = it }
+        runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, com.pierre.lapse.R.font.plex_mono_regular) }
+            .getOrNull()?.let { mono = it }
+        runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, com.pierre.lapse.R.font.plex_mono_medium) }
+            .getOrNull()?.let { monoMedium = it }
+    }
+}
 
 data class OverlaySpec(
     val showTimer: Boolean = true,
-    val corner: Corner = Corner.BOTTOM_RIGHT,
-    val style: TimerStyle = TimerStyle.PILL,
+    val corner: Corner = Corner.BOTTOM_LEFT,
+    val style: TimerStyle = TimerStyle.CLASSIC,
     val tag: String? = null,
     val showTag: Boolean = true,
     val stickers: List<Sticker> = emptyList(),
+    /** Classic style: count up with the video (true) or show the session's total (false). */
+    val live: Boolean = true,
+    /** Classic style: the session's total focus time, shown when [live] is false. */
+    val totalMs: Long = 0L,
+    /** Classic style: start and end time line, for example "11:41 AM - 8:27 PM". */
+    val timeRange: String? = null,
 )
 
 fun formatClock(ms: Long): String {
@@ -37,6 +62,24 @@ fun formatClock(ms: Long): String {
     val s = totalSec % 60
     return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
     else String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+/** "8h 36m", "36m 12s" or "12s": readable time for the Classic overlay. */
+fun formatElapsed(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return when {
+        h > 0 -> "${h}h ${m}m"
+        m > 0 -> "${m}m ${s}s"
+        else -> "${s}s"
+    }
+}
+
+fun formatTimeRange(startMs: Long, endMs: Long): String {
+    val f = java.text.SimpleDateFormat("h:mm a", Locale.getDefault())
+    return "${f.format(java.util.Date(startMs))} - ${f.format(java.util.Date(endMs))}"
 }
 
 fun formatDuration(ms: Long): String {
@@ -84,7 +127,62 @@ object OverlayRenderer {
         canvas.drawText(s.text, s.x * w, baseline, paint)
     }
 
+    /** Label, big serif time and a mono time range, stacked like an editorial caption. */
+    private fun drawClassic(canvas: Canvas, w: Float, h: Float, spec: OverlaySpec, focusMs: Long) {
+        val shadow = Color.argb(150, 0, 0, 0)
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Fonts.monoMedium
+            textSize = w * 0.034f
+            letterSpacing = 0.28f
+            color = Color.argb(235, 255, 255, 255)
+            setShadowLayer(textSize * 0.3f, 0f, 0f, shadow)
+        }
+        val big = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Fonts.serif
+            textSize = w * 0.15f
+            color = Color.WHITE
+            setShadowLayer(textSize * 0.08f, 0f, textSize * 0.02f, shadow)
+        }
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Fonts.mono
+            textSize = w * 0.032f
+            letterSpacing = 0.12f
+            color = Color.argb(215, 255, 255, 255)
+            setShadowLayer(textSize * 0.3f, 0f, 0f, shadow)
+        }
+
+        val labelText = (spec.tag?.takeIf { spec.showTag && it.isNotBlank() } ?: "Studying").uppercase(Locale.getDefault())
+        val timeText = formatElapsed(if (spec.live) focusMs else spec.totalMs)
+        val rangeText = spec.timeRange
+
+        val lines = buildList {
+            add(Triple(labelText, label, w * 0.012f))
+            add(Triple(timeText, big, w * 0.004f))
+            if (rangeText != null) add(Triple(rangeText, small, 0f))
+        }
+        val heights = lines.map { (_, p, gap) -> (p.fontMetrics.descent - p.fontMetrics.ascent) + gap }
+        val blockH = heights.sum()
+        val blockW = lines.maxOf { (t, p, _) -> p.measureText(t) }
+        val margin = w * 0.06f
+        val left = when (spec.corner) {
+            Corner.TOP_LEFT, Corner.BOTTOM_LEFT -> margin
+            else -> w - margin - blockW
+        }
+        var top = when (spec.corner) {
+            Corner.TOP_LEFT, Corner.TOP_RIGHT -> margin
+            else -> h - margin - blockH
+        }
+        lines.forEachIndexed { i, (t, p, _) ->
+            canvas.drawText(t, left, top - p.fontMetrics.ascent, p)
+            top += heights[i]
+        }
+    }
+
     private fun drawTimer(canvas: Canvas, w: Float, h: Float, spec: OverlaySpec, focusMs: Long) {
+        if (spec.style == TimerStyle.CLASSIC) {
+            drawClassic(canvas, w, h, spec, focusMs)
+            return
+        }
         val clock = formatClock(focusMs)
         val tagText = spec.tag?.takeIf { spec.showTag && it.isNotBlank() }
         val margin = w * 0.045f
@@ -93,7 +191,7 @@ object OverlayRenderer {
             color = Color.WHITE
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = when (spec.style) {
-                TimerStyle.PILL -> w * 0.065f
+                TimerStyle.CLASSIC, TimerStyle.PILL -> w * 0.065f
                 TimerStyle.BOLD -> w * 0.11f
                 TimerStyle.MINIMAL -> w * 0.055f
             }

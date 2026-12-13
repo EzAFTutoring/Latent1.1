@@ -119,8 +119,9 @@ fun EditorScreen(sessionId: String, onBack: () -> Unit) {
     var position by remember { mutableFloatStateOf(0.5f) }
     var showTimer by remember { mutableStateOf(AppSettings.current.timerOverlay) }
     var showTag by remember { mutableStateOf(true) }
-    var corner by remember { mutableStateOf(Corner.BOTTOM_RIGHT) }
-    var style by remember { mutableStateOf(TimerStyle.PILL) }
+    var corner by remember { mutableStateOf(Corner.BOTTOM_LEFT) }
+    var style by remember { mutableStateOf(TimerStyle.CLASSIC) }
+    var live by remember { mutableStateOf(AppSettings.current.liveTimer) }
     val stickers = remember { mutableStateListOf<Sticker>() }
     var selected by remember { mutableIntStateOf(-1) }
     var addDialog by remember { mutableStateOf(false) }
@@ -144,6 +145,9 @@ fun EditorScreen(sessionId: String, onBack: () -> Unit) {
         tag = session.tag,
         showTag = showTag,
         stickers = stickers.toList(),
+        live = live,
+        totalMs = session.focusMs,
+        timeRange = com.pierre.lapse.media.formatTimeRange(session.startedAt, session.endedAt),
     )
     val focusAtFrame = session.frameFocusMs.getOrNull(frameIndex) ?: session.focusMs
 
@@ -287,6 +291,12 @@ fun EditorScreen(sessionId: String, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Show tag", Modifier.weight(1f))
                         Switch(checked = showTag, onCheckedChange = { showTag = it })
+                    }
+                }
+                if (showTimer && style == TimerStyle.CLASSIC) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Count up as it plays", Modifier.weight(1f))
+                        Switch(checked = live, onCheckedChange = { live = it })
                     }
                 }
                 if (showTimer) {

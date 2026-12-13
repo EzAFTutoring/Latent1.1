@@ -72,6 +72,7 @@ import com.pierre.lapse.media.ShareCard
 import com.pierre.lapse.media.ShareUtils
 import com.pierre.lapse.media.VideoExporter
 import com.pierre.lapse.media.formatClock
+import com.pierre.lapse.media.formatTimeRange
 import com.pierre.lapse.ui.theme.RecordRed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -111,7 +112,13 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
                 runCatching {
                     VideoExporter.export(
                         context, session,
-                        spec = OverlaySpec(showTimer = AppSettings.current.timerOverlay, tag = session.tag),
+                        spec = OverlaySpec(
+                            showTimer = AppSettings.current.timerOverlay,
+                            tag = session.tag,
+                            live = AppSettings.current.liveTimer,
+                            totalMs = session.focusMs,
+                            timeRange = formatTimeRange(session.startedAt, session.endedAt),
+                        ),
                         onProgress = { progress = it },
                     )
                 }.getOrNull()
@@ -299,7 +306,14 @@ private fun LoopingVideo(session: Session) {
         }
     }
 
-    val spec = OverlaySpec(showTimer = true, tag = session.tag)
+    val live by AppSettings.state.collectAsState()
+    val spec = OverlaySpec(
+        showTimer = true,
+        tag = session.tag,
+        live = live.liveTimer,
+        totalMs = session.focusMs,
+        timeRange = formatTimeRange(session.startedAt, session.endedAt),
+    )
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->

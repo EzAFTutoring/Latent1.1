@@ -106,6 +106,7 @@ fun SettingsScreen() {
             Column {
                 Toggle("Start with the front camera", s.frontCamera) { v -> AppSettings.update { it.copy(frontCamera = v) } }
                 Toggle("Show timer on shared videos", s.timerOverlay) { v -> AppSettings.update { it.copy(timerOverlay = v) } }
+                Toggle("Timer counts up as the video plays (off: show the total)", s.liveTimer) { v -> AppSettings.update { it.copy(liveTimer = v) } }
             }
         }
 
@@ -211,7 +212,7 @@ fun SettingsScreen() {
         }
 
         Text(
-            "Lapse 1.2.0",
+            "Lapse 1.3.0",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()

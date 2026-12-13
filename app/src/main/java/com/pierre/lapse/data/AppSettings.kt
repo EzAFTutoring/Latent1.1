@@ -17,6 +17,7 @@ data class SettingsState(
     val dailyGoalMin: Int = 120,
     val frontCamera: Boolean = true,
     val timerOverlay: Boolean = true,
+    val liveTimer: Boolean = true,
     val dimScreen: Boolean = true,
     val keepScreenOn: Boolean = true,
     val dndDuringSession: Boolean = false,
@@ -52,6 +53,7 @@ object AppSettings {
             dailyGoalMin = p.getInt("dailyGoalMin", d.dailyGoalMin),
             frontCamera = p.getBoolean("frontCamera", d.frontCamera),
             timerOverlay = p.getBoolean("timerOverlay", d.timerOverlay),
+            liveTimer = p.getBoolean("liveTimer", d.liveTimer),
             dimScreen = p.getBoolean("dimScreen", d.dimScreen),
             keepScreenOn = p.getBoolean("keepScreenOn", d.keepScreenOn),
             dndDuringSession = p.getBoolean("dndDuringSession", d.dndDuringSession),
@@ -75,6 +77,7 @@ object AppSettings {
             putInt("dailyGoalMin", next.dailyGoalMin)
             putBoolean("frontCamera", next.frontCamera)
             putBoolean("timerOverlay", next.timerOverlay)
+            putBoolean("liveTimer", next.liveTimer)
             putBoolean("dimScreen", next.dimScreen)
             putBoolean("keepScreenOn", next.keepScreenOn)
             putBoolean("dndDuringSession", next.dndDuringSession)

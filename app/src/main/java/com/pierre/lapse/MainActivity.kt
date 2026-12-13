@@ -14,6 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         SessionStore.init(this)
         AppSettings.init(this)
+        com.pierre.lapse.media.Fonts.init(this)
         super.onCreate(savedInstanceState)
         Reminders.sync(this)
         if (savedInstanceState == null) cleanUpStaleFiles()

@@ -6,6 +6,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import com.pierre.lapse.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
@@ -37,17 +40,22 @@ private val scheme = darkColorScheme(
     outlineVariant = Hairline,
 )
 
+/** Soft serif for times and headings, typewriter mono for small labels. */
+val Serif = FontFamily(Font(R.font.instrument_serif_regular))
+val Mono = FontFamily(Font(R.font.plex_mono_regular, FontWeight.Normal), Font(R.font.plex_mono_medium, FontWeight.Medium))
+
 private val base = Typography()
 private val type = base.copy(
-    displayLarge = base.displayLarge.copy(fontWeight = FontWeight.Thin),
-    displayMedium = base.displayMedium.copy(fontWeight = FontWeight.Thin),
-    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Light),
-    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Light, letterSpacing = (-0.5).sp),
-    labelMedium = base.labelMedium.copy(letterSpacing = 1.2.sp),
+    displayLarge = base.displayLarge.copy(fontFamily = Serif, fontWeight = FontWeight.Normal),
+    displayMedium = base.displayMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Normal),
+    displaySmall = base.displaySmall.copy(fontFamily = Serif, fontWeight = FontWeight.Normal),
+    headlineMedium = base.headlineMedium.copy(fontFamily = Serif, fontWeight = FontWeight.Normal),
+    labelMedium = base.labelMedium.copy(fontFamily = Mono, fontWeight = FontWeight.Medium, letterSpacing = 2.sp),
+    labelSmall = base.labelSmall.copy(fontFamily = Mono, letterSpacing = 1.5.sp),
 )
 
 /** Big thin clock digits with fixed-width numbers so they don't jiggle. */
-val ClockStyle = TextStyle(fontWeight = FontWeight.Thin, fontFeatureSettings = "tnum", letterSpacing = (-2).sp)
+val ClockStyle = TextStyle(fontFamily = Serif, fontWeight = FontWeight.Normal, fontFeatureSettings = "tnum", letterSpacing = (-1).sp)
 
 @Composable
 fun LapseTheme(content: @Composable () -> Unit) {
