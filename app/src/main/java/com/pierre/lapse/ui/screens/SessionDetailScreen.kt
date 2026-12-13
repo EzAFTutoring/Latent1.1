@@ -4,6 +4,14 @@ package com.pierre.lapse.ui.screens
 
 import android.widget.Toast
 import android.widget.VideoView
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import com.pierre.lapse.media.OverlayRenderer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,7 +148,7 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surface)
                 ) {
-                    LoopingVideo(session.videoPath)
+                    LoopingVideo(session)
                 }
             } else {
                 Box(
@@ -268,20 +276,51 @@ private fun describe(s: Session): String {
     return parts.joinToString(" · ")
 }
 
+/** Plays the timelapse on a loop with the study timer counting up on top, in sync with the video. */
 @Composable
-private fun LoopingVideo(path: String) {
-    AndroidView(
-        factory = { ctx ->
-            VideoView(ctx).apply {
-                setVideoPath(path)
-                setOnPreparedListener { mp ->
-                    mp.isLooping = true
-                    mp.setVolume(0f, 0f)
-                    start()
-                }
+private fun LoopingVideo(session: Session) {
+    val path = session.videoPath ?: return
+    var player by remember { mutableStateOf<VideoView?>(null) }
+    var focusNow by remember(session.id) { mutableLongStateOf(session.frameFocusMs.firstOrNull() ?: 0L) }
+
+    LaunchedEffect(player) {
+        val v = player ?: return@LaunchedEffect
+        val frames = session.frameFocusMs
+        val fps = session.videoFps.coerceIn(1, 30)
+        while (isActive) {
+            val pos = runCatching { v.currentPosition }.getOrDefault(0).toLong()
+            val dur = runCatching { v.duration }.getOrDefault(-1).toLong()
+            focusNow = when {
+                frames.isNotEmpty() -> frames[(pos * fps / 1000).toInt().coerceIn(0, frames.lastIndex)]
+                dur > 0 -> session.focusMs * pos.coerceAtMost(dur) / dur
+                else -> session.focusMs
             }
-        },
-        onRelease = { it.stopPlayback() },
-        modifier = Modifier.fillMaxSize(),
-    )
+            delay(40)
+        }
+    }
+
+    val spec = OverlaySpec(showTimer = true, tag = session.tag)
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    setVideoPath(path)
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = true
+                        mp.setVolume(0f, 0f)
+                        start()
+                    }
+                    player = this
+                }
+            },
+            onRelease = {
+                it.stopPlayback()
+                player = null
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        Canvas(Modifier.fillMaxSize()) {
+            drawIntoCanvas { c -> OverlayRenderer.draw(c.nativeCanvas, size.width, size.height, spec, focusNow) }
+        }
+    }
 }
