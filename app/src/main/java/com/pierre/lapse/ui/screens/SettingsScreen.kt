@@ -211,7 +211,7 @@ fun SettingsScreen() {
         }
 
         Text(
-            "Lapse 1.1.0",
+            "Lapse 1.2.0",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
