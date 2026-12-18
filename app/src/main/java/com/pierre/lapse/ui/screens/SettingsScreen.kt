@@ -129,6 +129,20 @@ fun SettingsScreen() {
             }
         }
 
+        SectionCard("Auto-save") {
+            Column {
+                IntSlider("Save the session after I'm away for", s.autoSaveAfterMin, 0..60, "min") { v ->
+                    AppSettings.update { it.copy(autoSaveAfterMin = v) }
+                }
+                Text(
+                    if (s.autoSaveAfterMin == 0) "Leaving the app ends and saves the session right away."
+                    else "Leaving the app pauses the session. If you're not back within ${s.autoSaveAfterMin} min, it ends and saves itself.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+
         SectionCard("Daily nudge") {
             Column {
                 Toggle("Remind me if I haven't logged a session", s.reminderEnabled) { v ->
@@ -212,7 +226,7 @@ fun SettingsScreen() {
         }
 
         Text(
-            "Lapse 1.3.0",
+            "Lapse 1.4.0",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()

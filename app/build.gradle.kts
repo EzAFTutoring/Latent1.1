@@ -11,8 +11,8 @@ android {
         applicationId = "com.pierre.lapse"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
     }
 
     // A fixed key, so every build can install over the previous one without wiping your sessions.

@@ -6,14 +6,18 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pierre.lapse.data.AppSettings
+import com.pierre.lapse.data.Draft
+import com.pierre.lapse.data.Drafts
 import com.pierre.lapse.data.Session
 import com.pierre.lapse.data.SessionMode
 import com.pierre.lapse.data.SessionStore
 import com.pierre.lapse.focus.FocusTools
 import com.pierre.lapse.media.FrameBuffer
 import com.pierre.lapse.media.TimelapseBuilder
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +26,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.graphics.BitmapFactory
 import java.io.File
+import java.util.Collections
 import java.util.UUID
 
 enum class Phase { IDLE, RUNNING, PAUSED, SAVING }
@@ -62,6 +68,15 @@ data class RecordState(
             (mode != SessionMode.POMODORO || pomoPhase == PomoPhase.FOCUS)
 }
 
+/**
+ * Saving a session runs here rather than in viewModelScope, so it still finishes if the screen
+ * is closed while the timelapse is being made.
+ */
+private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+/** Ids of sessions being saved, discarded or recovered right now, so no two jobs touch one. */
+private val busyIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
+
 class RecordViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(
@@ -71,6 +86,7 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
 
     private var tickJob: Job? = null
     private var lastTick = 0L
+    @Volatile
     private var sessionId: String? = null
     private var startedAt = 0L
     @Volatile
@@ -82,7 +98,20 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
     private var pomoLongBreakMs = 0L
     private var pomoLongEvery = 4
 
+    // Auto-save: the draft on disk, and the timer that runs while you're away from the app.
+    private val draftLock = Any()
+    private var draftId: String? = null
+    private var draftWrittenAt = 0L
+    private var lastDraftTick = 0L
+    private var autoSaveJob: Job? = null
+    private var leftAtElapsed = 0L
+    private var leftAtWall = 0L
+
     private val ctx get() = getApplication<Application>()
+
+    init {
+        recoverDrafts()
+    }
 
     // ---- Setup (only while idle) ----
 
@@ -113,8 +142,13 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
         pomoBreakMs = s.pomoBreakMin * 60_000L
         pomoLongBreakMs = s.pomoLongBreakMin * 60_000L
         pomoLongEvery = s.pomoLongBreakEvery.coerceAtLeast(1)
-        buffer = if (_state.value.cameraOn) FrameBuffer(File(ctx.cacheDir, "frames/$id")) else null
+        buffer = if (_state.value.cameraOn) FrameBuffer(Drafts.framesDir(ctx, id)) else null
         lastCaptureAt = 0L
+        synchronized(draftLock) {
+            draftId = id
+            draftWrittenAt = 0L
+        }
+        cancelAwayTimer()
         _state.update {
             it.copy(
                 phase = Phase.RUNNING,
@@ -137,78 +171,162 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (s.dndDuringSession) FocusTools.enableDnd(ctx)
         lastTick = SystemClock.elapsedRealtime()
+        lastDraftTick = lastTick
+        saveDraft()
         startTicker()
     }
 
     fun pause(byLeaving: Boolean = false) {
-        if (_state.value.phase != Phase.RUNNING) return
-        tick()
-        _state.update { it.copy(phase = Phase.PAUSED, pausedByLeaving = byLeaving) }
+        if (_state.value.phase == Phase.RUNNING) {
+            tick()
+            if (_state.value.phase == Phase.RUNNING) {
+                _state.update { it.copy(phase = Phase.PAUSED, pausedByLeaving = byLeaving) }
+                saveDraft()
+            }
+        }
+        // Leaving the app starts the away timer, also when the session was already paused.
+        if (byLeaving && _state.value.phase == Phase.PAUSED) startAwayTimer()
     }
 
     fun resume() {
         if (_state.value.phase != Phase.PAUSED) return
+        cancelAwayTimer()
         lastTick = SystemClock.elapsedRealtime()
+        lastDraftTick = lastTick
         _state.update { it.copy(phase = Phase.RUNNING, pausedByLeaving = false) }
+        saveDraft()
+    }
+
+    /** The app is in the foreground again. Saves the session if you were away longer than the limit. */
+    fun onReturn() {
+        if (leftAtElapsed == 0L || !_state.value.active) return
+        val away = SystemClock.elapsedRealtime() - leftAtElapsed
+        if (away >= awayLimitMs()) autoSave() else cancelAwayTimer()
+    }
+
+    private fun awayLimitMs(): Long = AppSettings.current.autoSaveAfterMin.coerceIn(0, 60) * 60_000L
+
+    private fun startAwayTimer() {
+        autoSaveJob?.cancel()
+        leftAtElapsed = SystemClock.elapsedRealtime()
+        leftAtWall = System.currentTimeMillis()
+        val limit = awayLimitMs()
+        if (limit <= 0L) {
+            autoSave()
+            return
+        }
+        autoSaveJob = viewModelScope.launch {
+            delay(limit)
+            autoSaveJob = null
+            autoSave()
+        }
+    }
+
+    private fun cancelAwayTimer() {
+        autoSaveJob?.cancel()
+        autoSaveJob = null
+        leftAtElapsed = 0L
+        leftAtWall = 0L
+    }
+
+    /** Ends and saves a session you left. It counts as ended when you left. */
+    private fun autoSave() {
+        if (!_state.value.active || leftAtElapsed == 0L) return
+        val endedAt = leftAtWall.takeIf { it > 0L } ?: System.currentTimeMillis()
+        finishInternal(save = true, catchUp = false, endedAt = endedAt, note = "Saved automatically while you were away")
     }
 
     /** Ends the session. Saves it if [save] is true, otherwise throws it away. */
     fun finish(save: Boolean) = finishInternal(save, catchUp = true)
 
-    private fun finishInternal(save: Boolean, catchUp: Boolean) {
+    private fun finishInternal(
+        save: Boolean,
+        catchUp: Boolean,
+        endedAt: Long? = null,
+        note: String? = null,
+    ) {
         val st = _state.value
         if (!st.active) return
         if (catchUp && st.phase == Phase.RUNNING) tick()
         tickJob?.cancel()
+        cancelAwayTimer()
         FocusTools.restoreDnd(ctx)
         val buf = buffer
         buffer = null
         val id = sessionId ?: UUID.randomUUID().toString()
+        // The final numbers go to disk first, so a crash while the video is made loses nothing.
+        if (save) saveDraft(now = true)
+        synchronized(draftLock) { if (draftId == id) draftId = null }
+        busyIds.add(id)
         sessionId = null
 
         if (!save) {
-            buf?.let { b -> viewModelScope.launch(Dispatchers.IO) { b.clear() } }
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    buf?.clear()
+                    Drafts.delete(ctx, id)
+                } finally {
+                    busyIds.remove(id)
+                }
+            }
             resetToIdle(message = "Session discarded")
             return
         }
 
         val snap = _state.value
+        val sessionStart = startedAt
+        val end = endedAt ?: System.currentTimeMillis()
         _state.update { it.copy(phase = Phase.SAVING, savingProgress = 0f) }
-        viewModelScope.launch {
-            val session = withContext(Dispatchers.Default) { buildSession(id, snap, buf) }
-            SessionStore.add(session)
-            buf?.let { b -> withContext(Dispatchers.IO) { b.clear() } }
-            resetToIdle(savedId = session.id, message = if (snap.cameraOn && !session.hasVideo && snap.frames > 0) "Saved, but the video couldn't be made" else null)
+        saveScope.launch {
+            try {
+                val session = withContext(Dispatchers.Default) { buildSession(id, snap, buf, sessionStart, end) }
+                SessionStore.add(session)
+                withContext(Dispatchers.IO) {
+                    buf?.clear()
+                    Drafts.delete(ctx, id)
+                }
+                val videoFailed = snap.cameraOn && !session.hasVideo && snap.frames > 0
+                resetToIdle(savedId = session.id, message = if (videoFailed) "Saved, but the video couldn't be made" else note)
+            } finally {
+                busyIds.remove(id)
+            }
         }
     }
 
-    private fun buildSession(id: String, st: RecordState, buf: FrameBuffer?): Session {
-        var videoPath: String? = null
-        var thumbPath: String? = null
-        var frameFocus: List<Long> = emptyList()
-        var fps = 30
-        val frames = buf?.snapshot().orEmpty()
-        if (frames.size >= 2) {
-            val dir = SessionStore.sessionsDir()
-            val video = File(dir, "$id.mp4")
-            val thumb = File(dir, "$id.jpg")
-            try {
-                val result = TimelapseBuilder.build(frames, video, thumb, st.landscape) { p ->
-                    _state.update { it.copy(savingProgress = p) }
-                }
-                videoPath = video.path
-                thumbPath = thumb.takeIf { it.exists() }?.path
-                frameFocus = result.frameFocusMs
-                fps = result.fps
-            } catch (e: Exception) {
-                video.delete()
-                thumb.delete()
-            }
+    private class Video(val path: String, val thumbPath: String?, val frameFocusMs: List<Long>, val fps: Int)
+
+    /** Builds the timelapse video and thumbnail. Returns null if there are too few frames or it fails. */
+    private fun makeVideo(
+        id: String,
+        frames: List<FrameBuffer.Frame>,
+        landscape: Boolean,
+        onProgress: (Float) -> Unit,
+    ): Video? {
+        if (frames.size < 2) return null
+        val dir = SessionStore.sessionsDir()
+        val video = File(dir, "$id.mp4")
+        val thumb = File(dir, "$id.jpg")
+        return try {
+            val result = TimelapseBuilder.build(frames, video, thumb, landscape, onProgress)
+            Video(video.path, thumb.takeIf { it.exists() }?.path, result.frameFocusMs, result.fps)
+        } catch (e: Exception) {
+            video.delete()
+            thumb.delete()
+            null
         }
+    }
+
+    private fun buildSession(id: String, st: RecordState, buf: FrameBuffer?, sessionStart: Long, endedAt: Long): Session {
+        val frames = buf?.snapshot().orEmpty()
+        val video = makeVideo(id, frames, st.landscape) { p -> _state.update { it.copy(savingProgress = p) } }
+        val videoPath = video?.path
+        val thumbPath = video?.thumbPath
+        val frameFocus = video?.frameFocusMs.orEmpty()
+        val fps = video?.fps ?: 30
         return Session(
             id = id,
-            startedAt = startedAt,
-            endedAt = System.currentTimeMillis(),
+            startedAt = sessionStart,
+            endedAt = endedAt,
             focusMs = st.focusMs,
             mode = st.mode,
             tag = st.tag,
@@ -249,6 +367,11 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 delay(200)
                 tick()
+                val now = SystemClock.elapsedRealtime()
+                if (_state.value.phase == Phase.RUNNING && now - lastDraftTick >= DRAFT_EVERY_MS) {
+                    lastDraftTick = now
+                    saveDraft()
+                }
             }
         }
     }
@@ -349,9 +472,137 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Drafts (auto-save) ----
+
+    private fun currentDraft(): Draft? {
+        val id = sessionId ?: return null
+        val st = _state.value
+        if (!st.active) return null
+        return Draft(
+            id = id,
+            startedAt = startedAt,
+            updatedAt = System.currentTimeMillis(),
+            focusMs = st.focusMs,
+            mode = st.mode,
+            tag = st.tag,
+            goalMin = st.goalMin,
+            goalReached = st.goalReached,
+            pomodoroRounds = if (st.mode == SessionMode.POMODORO) completedRounds(st) else 0,
+            landscape = st.landscape,
+        )
+    }
+
+    /** Writes the running session's progress to disk, in the background unless [now] is true. */
+    private fun saveDraft(now: Boolean = false) {
+        val draft = currentDraft() ?: return
+        if (now) writeDraft(draft) else viewModelScope.launch(Dispatchers.IO) { writeDraft(draft) }
+    }
+
+    private fun writeDraft(draft: Draft) {
+        synchronized(draftLock) {
+            // Never write for a session that has ended, and never let an older write win.
+            if (draftId != draft.id || draft.updatedAt < draftWrittenAt) return
+            try {
+                Drafts.write(ctx, draft)
+                draftWrittenAt = draft.updatedAt
+            } catch (e: Exception) {
+                // The next write tries again.
+            }
+        }
+    }
+
+    /** Saves every session that was cut off (phone died, app killed) the last time. */
+    private fun recoverDrafts() {
+        saveScope.launch {
+            val count = withContext(Dispatchers.IO) {
+                var n = 0
+                for (dir in Drafts.pending(ctx)) {
+                    val id = dir.name
+                    if (id == sessionId || !busyIds.add(id)) continue
+                    try {
+                        if (recoverDraft(dir)) n++
+                    } catch (e: Exception) {
+                        // Left on disk; the next launch tries again.
+                    } finally {
+                        busyIds.remove(id)
+                    }
+                }
+                n
+            }
+            if (count > 0) {
+                val msg = if (count == 1) "Recovered your unfinished session" else "Recovered $count unfinished sessions"
+                _state.update { it.copy(message = msg) }
+            }
+        }
+    }
+
+    private fun recoverDraft(dir: File): Boolean {
+        val id = dir.name
+        // Already saved (the app died just before cleaning up): only the leftovers go.
+        if (SessionStore.get(id) != null) {
+            dir.deleteRecursively()
+            return false
+        }
+        val frames = FrameBuffer.load(File(dir, "frames"))
+        val draft = Drafts.read(dir) ?: draftFromFrames(id, frames)
+        if (draft == null || (draft.focusMs <= 0L && frames.size < 2)) {
+            dir.deleteRecursively()
+            return false
+        }
+        // The last frame can be a few seconds newer than the last draft write.
+        val focusMs = maxOf(draft.focusMs, frames.lastOrNull()?.focusMs ?: 0L)
+        val endedAt = maxOf(draft.updatedAt, frames.lastOrNull()?.file?.lastModified() ?: 0L)
+        val video = makeVideo(id, frames, draft.landscape) { }
+        SessionStore.add(
+            Session(
+                id = id,
+                startedAt = draft.startedAt,
+                endedAt = endedAt,
+                focusMs = focusMs,
+                mode = draft.mode,
+                tag = draft.tag,
+                goalMs = if (draft.mode == SessionMode.GOAL) draft.goalMin * 60_000L else null,
+                goalReached = draft.goalReached || (draft.mode == SessionMode.GOAL && focusMs >= draft.goalMin * 60_000L),
+                pomodoroRounds = draft.pomodoroRounds,
+                videoPath = video?.path,
+                thumbPath = video?.thumbPath,
+                frameFocusMs = video?.frameFocusMs.orEmpty(),
+                videoFps = video?.fps ?: 30,
+                landscape = video != null && draft.landscape,
+            )
+        )
+        dir.deleteRecursively()
+        return true
+    }
+
+    /** For a session whose draft file is missing but whose frames survived. */
+    private fun draftFromFrames(id: String, frames: List<FrameBuffer.Frame>): Draft? {
+        if (frames.size < 2) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(frames.first().file.path, opts)
+        return Draft(
+            id = id,
+            startedAt = frames.first().file.lastModified(),
+            updatedAt = frames.last().file.lastModified(),
+            focusMs = frames.last().focusMs,
+            mode = SessionMode.STOPWATCH,
+            tag = null,
+            goalMin = 60,
+            goalReached = false,
+            pomodoroRounds = 0,
+            landscape = opts.outWidth > opts.outHeight,
+        )
+    }
+
     override fun onCleared() {
         tickJob?.cancel()
+        // The screen is going away mid-session: keep its progress so the next launch saves it.
+        if (_state.value.active) saveDraft(now = true)
         FocusTools.restoreDnd(ctx)
         super.onCleared()
+    }
+
+    private companion object {
+        const val DRAFT_EVERY_MS = 5_000L
     }
 }

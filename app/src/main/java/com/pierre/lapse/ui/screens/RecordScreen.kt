@@ -118,10 +118,12 @@ fun RecordScreen(vm: RecordViewModel, onOpenSession: (String) -> Unit) {
         if (!granted) vm.setCameraOn(false)
     }
 
-    // Leaving the app pauses the session, just like the recording.
+    // Leaving the app pauses the session, just like the recording. Coming back after the
+    // auto-save limit ends and saves it.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) vm.pause(byLeaving = true)
+            if (event == Lifecycle.Event.ON_START) vm.onReturn()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }

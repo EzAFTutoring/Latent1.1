@@ -25,6 +25,8 @@ data class SettingsState(
     val reminderHour: Int = 18,
     val reminderMinute: Int = 0,
     val tags: List<String> = DEFAULT_TAGS,
+    /** Minutes away from the app before a paused session ends and saves itself (0 = right away). */
+    val autoSaveAfterMin: Int = 10,
 ) {
     companion object {
         val DEFAULT_TAGS = listOf("Study", "Work", "Practice", "Reading", "Coding")
@@ -61,6 +63,7 @@ object AppSettings {
             reminderHour = p.getInt("reminderHour", d.reminderHour),
             reminderMinute = p.getInt("reminderMinute", d.reminderMinute),
             tags = p.getString("tags", null)?.let { parseTags(it) } ?: d.tags,
+            autoSaveAfterMin = p.getInt("autoSaveAfterMin", d.autoSaveAfterMin).coerceIn(0, 60),
         )
     }
 
@@ -85,6 +88,7 @@ object AppSettings {
             putInt("reminderHour", next.reminderHour)
             putInt("reminderMinute", next.reminderMinute)
             putString("tags", JSONArray(next.tags).toString())
+            putInt("autoSaveAfterMin", next.autoSaveAfterMin)
             apply()
         }
     }

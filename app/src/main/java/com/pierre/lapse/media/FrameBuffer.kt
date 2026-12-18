@@ -30,7 +30,8 @@ class FrameBuffer(private val dir: File, private val maxFrames: Int = 600) {
 
     @Synchronized
     fun add(bitmap: Bitmap, focusMs: Long) {
-        val f = File(dir, String.format(java.util.Locale.US, "f_%06d.jpg", counter++))
+        // The focus time is in the name, so frames can be recovered if the app dies.
+        val f = File(dir, String.format(java.util.Locale.US, "f_%06d_%d.jpg", counter++, focusMs))
         FileOutputStream(f).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
         frames.add(Frame(f, focusMs))
         if (frames.size > maxFrames) thin()
@@ -51,5 +52,22 @@ class FrameBuffer(private val dir: File, private val maxFrames: Int = 600) {
     fun clear() {
         frames.clear()
         dir.deleteRecursively()
+    }
+
+    companion object {
+        private val NAME = Regex("""f_(\d+)(?:_(\d+))?\.jpg""")
+
+        /** Reads back the frames of an unfinished session, skipping any that were cut off mid-write. */
+        fun load(dir: File): List<Frame> {
+            val files = dir.listFiles() ?: return emptyList()
+            return files.mapNotNull { f ->
+                val m = NAME.matchEntire(f.name) ?: return@mapNotNull null
+                val index = m.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+                val focus = m.groupValues[2].toLongOrNull() ?: 0L
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(f.path, opts)
+                if (f.length() == 0L || opts.outWidth <= 0) null else Triple(index, f, focus)
+            }.sortedBy { it.first }.map { Frame(it.second, it.third) }
+        }
     }
 }
