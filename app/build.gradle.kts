@@ -77,4 +77,7 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraX")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Only for the tests in app/src/test (gradle :app:testDebugUnitTest). Not part of the app.
+    testImplementation("org.jetbrains.kotlin:kotlin-test-junit:1.9.24")
 }

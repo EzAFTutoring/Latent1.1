@@ -88,6 +88,8 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
     private var lastTick = 0L
     @Volatile
     private var sessionId: String? = null
+    /** The running session's id, so a link from Unbound can be saved with it. */
+    val currentSessionId: String? get() = sessionId
     private var startedAt = 0L
     @Volatile
     private var buffer: FrameBuffer? = null

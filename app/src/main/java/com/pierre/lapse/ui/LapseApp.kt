@@ -89,6 +89,15 @@ fun LapseApp() {
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            com.pierre.lapse.link.LinkHandler(
+                recordVm,
+                onOpenSession = { openSession = it },
+                onShowRecorder = {
+                    editSession = null
+                    openSession = null
+                    tab = 0
+                },
+            )
             val edit = editSession
             val open = openSession
             when {

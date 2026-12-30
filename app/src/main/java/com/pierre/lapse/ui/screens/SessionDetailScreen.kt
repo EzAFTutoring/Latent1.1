@@ -210,6 +210,7 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            com.pierre.lapse.link.SessionNoteLink(session.id)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = {
