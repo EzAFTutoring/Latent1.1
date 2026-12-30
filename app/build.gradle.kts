@@ -80,4 +80,6 @@ dependencies {
 
     // Only for the tests in app/src/test (gradle :app:testDebugUnitTest). Not part of the app.
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:1.9.24")
+    // Android's own org.json is not available in plain unit tests.
+    testImplementation("org.json:json:20240303")
 }

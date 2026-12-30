@@ -145,6 +145,8 @@ fun SettingsScreen() {
 
         com.pierre.lapse.link.OtherAppsSection()
 
+        com.pierre.lapse.remote.RemoteSection()
+
         SectionCard("Daily nudge") {
             Column {
                 Toggle("Remind me if I haven't logged a session", s.reminderEnabled) { v ->

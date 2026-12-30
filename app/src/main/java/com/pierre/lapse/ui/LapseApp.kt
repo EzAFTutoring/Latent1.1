@@ -89,30 +89,42 @@ fun LapseApp() {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            com.pierre.lapse.link.LinkHandler(
+            val showRecorder = {
+                editSession = null
+                openSession = null
+                tab = 0
+            }
+            // Connect to Unbound. With it off (the default), this only shows the screens below.
+            com.pierre.lapse.remote.RemoteLinkHost(
                 recordVm,
-                onOpenSession = { openSession = it },
-                onShowRecorder = {
-                    editSession = null
-                    openSession = null
-                    tab = 0
-                },
-            )
-            val edit = editSession
-            val open = openSession
-            when {
-                edit != null -> EditorScreen(edit, onBack = { editSession = null })
-                open != null -> SessionDetailScreen(
-                    sessionId = open,
-                    onBack = { openSession = null },
-                    onEdit = { editSession = it },
+                onRecordScreen = editSession == null && openSession == null && (locked || tab == 0),
+                onShowRecorder = showRecorder,
+            ) {
+                com.pierre.lapse.link.LinkHandler(
+                    recordVm,
+                    onOpenSession = { openSession = it },
+                    onShowRecorder = {
+                        editSession = null
+                        openSession = null
+                        tab = 0
+                    },
                 )
-                locked -> RecordScreen(recordVm, onOpenSession = { openSession = it })
-                else -> when (tab) {
-                    0 -> RecordScreen(recordVm, onOpenSession = { openSession = it })
-                    1 -> GalleryScreen(onOpen = { openSession = it })
-                    2 -> StatsScreen()
-                    else -> SettingsScreen()
+                val edit = editSession
+                val open = openSession
+                when {
+                    edit != null -> EditorScreen(edit, onBack = { editSession = null })
+                    open != null -> SessionDetailScreen(
+                        sessionId = open,
+                        onBack = { openSession = null },
+                        onEdit = { editSession = it },
+                    )
+                    locked -> RecordScreen(recordVm, onOpenSession = { openSession = it })
+                    else -> when (tab) {
+                        0 -> RecordScreen(recordVm, onOpenSession = { openSession = it })
+                        1 -> GalleryScreen(onOpen = { openSession = it })
+                        2 -> StatsScreen()
+                        else -> SettingsScreen()
+                    }
                 }
             }
         }

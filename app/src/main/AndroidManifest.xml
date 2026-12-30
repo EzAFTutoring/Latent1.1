@@ -9,6 +9,15 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Connect to Unbound (off until turned on in Settings). Bluetooth for pairing with the tablet:
+         Android 12 and newer ask once for "Nearby devices"; older versions ask nothing. -->
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Needed for any network socket, also on the local Wi-Fi only. No prompt. Lapse uses it
+         only to listen for the tablet on the same network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Lets Lapse check that a start request really came from Unbound (its signing key). -->
     <queries>
         <package android:name="com.pierre.noteapp" />
