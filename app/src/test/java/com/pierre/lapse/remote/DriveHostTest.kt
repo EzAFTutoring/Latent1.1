@@ -171,6 +171,56 @@ class DriveHostTest {
         assertEquals(listOf("packets/a/1"), names(), "Unbound's notes are never touched")
     }
 
+    @Test fun aVideoWithHisNotesComesBackAndLeavesTheDrive() {
+        val host = host()
+        val tablet = askAsTablet(Random(11).nextBytes(32))
+        recorder.recordAlone("alone-1")
+        host.turn()
+        val listed = JSONObject(file("lapse/sessions/phone-1")!!).getJSONArray("list").getJSONObject(0)
+        assertEquals("", listed.getString("noteId"))
+        assertFalse(listed.has("notes"))
+        // Unbound knows the note by now, and says so when it asks for the video.
+        unbound.write("lapse/want/alone-1", JSONObject().put("tablet", tablet).put("noteId", "note-9").put("noteTitle", "Waves").toString().toByteArray())
+        host.turn()
+        assertEquals("note-9", recorder.finished.single().noteId)
+        val notes = java.io.File(folder, "notes.mp4").apply { writeBytes(Random(12).nextBytes(500_000)) }
+        fun about(sha: String) = JSONObject().put("tablet", tablet).put("noteId", "note-9").put("noteTitle", "Waves").put("bytes", notes.length()).put("sha256", sha).toString().toByteArray()
+        // First a damaged one: it leaves the Drive and is not kept.
+        unbound.refresh()
+        unbound.send("lapse/notes/alone-1", notes.path)
+        unbound.write("lapse/kept/alone-1", about("0".repeat(64)))
+        host.turn()
+        assertTrue(recorder.kept.isEmpty())
+        assertFalse(names().any { it.startsWith("lapse/notes/") || it.startsWith("lapse/kept/") })
+        unbound.refresh()
+        unbound.send("lapse/notes/alone-1", notes.path)
+        host.turn()
+        assertTrue(recorder.kept.isEmpty(), "Not before everything is there")
+        unbound.write("lapse/kept/alone-1", about(VideoHash.sha256(notes)))
+        host.turn()
+        assertContentEquals(notes.readBytes(), recorder.kept["alone-1"]!!.second)
+        assertFalse(names().any { it.startsWith("lapse/notes/") || it.startsWith("lapse/kept/") })
+        host.turn()
+        assertTrue(JSONObject(file("lapse/sessions/phone-1")!!).getJSONArray("list").getJSONObject(0).getBoolean("notes"))
+    }
+
+    @Test fun aVideoWithNotesFromAStrangerOrForAnotherPhone() {
+        val host = host()
+        askAsTablet(Random(13).nextBytes(32))
+        recorder.recordAlone("alone-1")
+        host.turn()
+        val notes = java.io.File(folder, "notes.mp4").apply { writeBytes(Random(12).nextBytes(5_000)) }
+        fun about(tablet: String) = JSONObject().put("tablet", tablet).put("noteId", "n").put("bytes", notes.length()).put("sha256", VideoHash.sha256(notes)).toString().toByteArray()
+        unbound.refresh()
+        for (id in listOf("alone-1", "elsewhere")) {
+            unbound.send("lapse/notes/$id", notes.path)
+            unbound.write("lapse/kept/$id", about("deadbeef"))
+        }
+        host.turn()
+        assertTrue(recorder.kept.isEmpty())
+        assertEquals(listOf("lapse/kept/elsewhere", "lapse/notes/elsewhere"), names().filter { "notes/" in it || "kept/" in it })
+    }
+
     @Test fun aBadConnectionOnlyDelaysIt() {
         val tablet = askAsTablet(Random(9).nextBytes(32))
         val session = record("note-1")

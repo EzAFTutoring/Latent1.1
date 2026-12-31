@@ -20,7 +20,10 @@ data class LinkStatus(
     val noteId: String? = null,
 )
 
-/** One finished session in a `sessions` or `finished` message. Video numbers are 0 and sha256 null without a video. */
+/** What comes with a video that Unbound put his notes into. [window] is where they are: left, top, right and bottom as parts of the video. */
+data class NotesAbout(val sessionId: String, val noteId: String, val title: String, val bytes: Long, val sha256: String, val window: List<Float>?)
+
+/** One finished session in a `sessions` or `finished` message. [noteId] is empty if it does not belong to a note yet. Video numbers are 0 and sha256 null without a video. */
 data class FinishedSession(
     val sessionId: String,
     val noteId: String,
@@ -34,6 +37,8 @@ data class FinishedSession(
     val height: Int,
     /** Milliseconds from [startedAt] to each picture of the video, by the phone's clock. Empty for sessions from before 1.5.0. */
     val frameAt: List<Long> = emptyList(),
+    /** Unbound has put his notes into it already. */
+    val hasNotes: Boolean = false,
 )
 
 enum class RefusalReason(val wire: String) {
@@ -43,6 +48,7 @@ enum class RefusalReason(val wire: String) {
     STORAGE_FULL("storage-full"),
     NOT_FOUND("not-found"),
     WIFI_ONLY("wifi-only"),
+    DAMAGED("damaged"),
 }
 
 /** [say] is one plain sentence that Unbound can show Pierre as it is. */
@@ -68,6 +74,18 @@ interface LinkRecorder {
 
     /** The finished video of a session, or null if there is none. Only ever read, never changed. */
     fun videoOf(sessionId: String): File?
+
+    /** Sessions of the last two weeks with a video that has no notes in it yet, newest first. Also ones that he started on the phone. */
+    fun waiting(): List<FinishedSession>
+
+    /** The session belongs to this note from now on, unless a video with his notes came back for it already. */
+    fun match(sessionId: String, noteId: String, title: String): Refusal?
+
+    /** Where to put a video with notes while it arrives, or null if there is no such session. */
+    fun placeForNotes(sessionId: String): File?
+
+    /** The video with his notes is complete at [arrived]. It is moved to its place beside the original. */
+    fun keepNotes(about: NotesAbout, arrived: File): Refusal?
 
     /** The phone's name, as Pierre named it. */
     fun deviceName(): String

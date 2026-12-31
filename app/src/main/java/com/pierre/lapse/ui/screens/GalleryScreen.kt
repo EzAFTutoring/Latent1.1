@@ -19,8 +19,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -38,12 +40,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.pierre.lapse.data.Session
+import com.pierre.lapse.data.NotesVideo
+import com.pierre.lapse.data.ShownSession
 import com.pierre.lapse.data.SessionStore
 import com.pierre.lapse.media.formatDuration
+import com.pierre.lapse.remote.RemoteNotes
 import com.pierre.lapse.ui.rememberFileImage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,6 +60,7 @@ fun GalleryScreen(onOpen: (String) -> Unit) {
     var filter by remember { mutableStateOf<String?>(null) }
     val tags = remember(sessions) { sessions.mapNotNull { it.tag }.distinct().sorted() }
     val shown = if (filter == null) sessions else sessions.filter { it.tag == filter }
+    val notes by RemoteNotes.of(LocalContext.current).collectAsState()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Text(
@@ -95,14 +101,15 @@ fun GalleryScreen(onOpen: (String) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(shown, key = { it.id }) { s -> SessionTile(s) { onOpen(s.id) } }
+                items(shown, key = { it.id }) { s -> SessionTile(NotesVideo.shown(s, notes[s.id], SessionStore.sessionsDir())) { onOpen(s.id) } }
             }
         }
     }
 }
 
 @Composable
-private fun SessionTile(session: Session, onClick: () -> Unit) {
+private fun SessionTile(shown: ShownSession, onClick: () -> Unit) {
+    val session = shown.session
     val thumb = rememberFileImage(session.thumbPath)
     Box(
         Modifier
@@ -124,6 +131,12 @@ private fun SessionTile(session: Session, onClick: () -> Unit) {
                     .size(36.dp),
             )
         }
+        if (shown.showsNotes) Icon(
+            Icons.Filled.Edit,
+            contentDescription = "With your notes",
+            tint = Color.White,
+            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(5.dp).size(13.dp),
+        )
         Column(
             Modifier
                 .align(Alignment.BottomStart)

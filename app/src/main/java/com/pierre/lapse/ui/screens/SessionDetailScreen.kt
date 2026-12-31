@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,16 +65,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.pierre.lapse.data.AppSettings
+import com.pierre.lapse.data.NotesVideo
 import com.pierre.lapse.data.Session
 import com.pierre.lapse.data.SessionMode
 import com.pierre.lapse.data.SessionStore
 import com.pierre.lapse.data.Stats
+import com.pierre.lapse.media.Corner
 import com.pierre.lapse.media.OverlaySpec
 import com.pierre.lapse.media.ShareCard
 import com.pierre.lapse.media.ShareUtils
 import com.pierre.lapse.media.VideoExporter
 import com.pierre.lapse.media.formatClock
 import com.pierre.lapse.media.formatTimeRange
+import com.pierre.lapse.remote.RemoteNotes
 import com.pierre.lapse.ui.theme.RecordRed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,8 +90,9 @@ import java.util.Locale
 @Composable
 fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) -> Unit) {
     val sessions by SessionStore.sessions.collectAsState()
-    val session = sessions.firstOrNull { it.id == sessionId }
-    if (session == null) {
+    val notes by RemoteNotes.of(LocalContext.current).collectAsState()
+    val saved = sessions.firstOrNull { it.id == sessionId }
+    if (saved == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("This session no longer exists.")
@@ -95,6 +101,10 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
         }
         return
     }
+
+    // The video with his notes in it, if there is one and he wants to see it.
+    val shown = remember(saved, notes[sessionId]) { NotesVideo.shown(saved, notes[sessionId], SessionStore.sessionsDir()) }
+    val session = shown.session
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -114,6 +124,7 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
                         context, session,
                         spec = OverlaySpec(
                             showTimer = AppSettings.current.timerOverlay,
+                            corner = shown.corner,
                             tag = session.tag,
                             live = AppSettings.current.liveTimer,
                             totalMs = session.focusMs,
@@ -155,7 +166,14 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surface)
                 ) {
-                    LoopingVideo(session)
+                    key(session.videoPath) { LoopingVideo(session, shown.corner) }
+                }
+                if (shown.hasNotes) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = shown.showsNotes, onClick = { RemoteNotes.change(sessionId) { it.copy(showsOriginal = false) } }, label = { Text("With my notes") })
+                        FilterChip(selected = !shown.showsNotes, onClick = { RemoteNotes.change(sessionId) { it.copy(showsOriginal = true) } }, label = { Text("Original") })
+                    }
                 }
             } else {
                 Box(
@@ -260,9 +278,9 @@ fun SessionDetailScreen(sessionId: String, onBack: () -> Unit, onEdit: (String) 
             title = { Text("Tag") },
             text = {
                 Column {
-                    TextButton(onClick = { SessionStore.update(session.copy(tag = null)); tagDialog = false }) { Text("No tag") }
+                    TextButton(onClick = { SessionStore.update(saved.copy(tag = null)); tagDialog = false }) { Text("No tag") }
                     tags.forEach { t ->
-                        TextButton(onClick = { SessionStore.update(session.copy(tag = t)); tagDialog = false }) { Text(t) }
+                        TextButton(onClick = { SessionStore.update(saved.copy(tag = t)); tagDialog = false }) { Text(t) }
                     }
                 }
             },
@@ -286,7 +304,7 @@ private fun describe(s: Session): String {
 
 /** Plays the timelapse on a loop with the study timer counting up on top, in sync with the video. */
 @Composable
-private fun LoopingVideo(session: Session) {
+private fun LoopingVideo(session: Session, corner: Corner) {
     val path = session.videoPath ?: return
     var player by remember { mutableStateOf<VideoView?>(null) }
     var focusNow by remember(session.id) { mutableLongStateOf(session.frameFocusMs.firstOrNull() ?: 0L) }
@@ -310,6 +328,7 @@ private fun LoopingVideo(session: Session) {
     val live by AppSettings.state.collectAsState()
     val spec = OverlaySpec(
         showTimer = true,
+        corner = corner,
         tag = session.tag,
         live = live.liveTimer,
         totalMs = session.focusMs,

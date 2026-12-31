@@ -1,5 +1,6 @@
 package com.pierre.lapse.remote
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -368,6 +369,106 @@ class LinkServerTest {
     // ---- Helpers ----
 
     /** Reads status messages until one shows [state]. The answer and the pushed change both arrive. */
+    // ---- Videos with his notes ----
+
+    private fun PretendTablet.sendNotes(id: String, bytes: ByteArray, sha: String = sha256(bytes), upTo: Int = bytes.size, size: Long = bytes.size.toLong()) {
+        send("keep", "sessionId" to id, "noteId" to "note-9", "noteTitle" to "Waves", "bytes" to size, "sha256" to sha, "window" to JSONArray(listOf(0.25, 0.6, 0.75, 0.97)))
+        // The phone may send a status by itself in between.
+        var go = receive() ?: return
+        while (go.getString("type") == "status") go = receive() ?: return
+        if (go.getString("type") != "go") {
+            refused = go
+            return
+        }
+        var at = 0
+        while (at < upTo) {
+            val n = minOf(LinkServer.CHUNK, upTo - at)
+            send("piece", "sessionId" to id, "from" to at, "last" to (at + n == bytes.size))
+            sendRaw(bytes.copyOfRange(at, at + n))
+            at += n
+        }
+    }
+
+    @Test fun aSessionThatHeStartedOnThePhoneFindsItsNoteAndGetsHisNotes() {
+        val session = recorder.recordAlone("alone-1")
+        val notes = ByteArray(700_001) { (it * 13).toByte() }
+        wifi(pairedKey()).use { t ->
+            t.send("waiting")
+            val listed = t.expect("waiting").getJSONArray("list").getJSONObject(0)
+            assertEquals("alone-1", listed.getString("sessionId"))
+            assertEquals("", listed.getString("noteId"))
+            assertEquals(2, listed.getJSONArray("frameAt").length())
+            t.send("match", "sessionId" to "alone-1", "noteId" to "note-9", "noteTitle" to "Waves")
+            assertEquals("alone-1", t.expect("matched").getString("sessionId"))
+            t.send("sessions", "noteId" to "note-9")
+            assertEquals(1, t.expect("sessions").getJSONArray("list").length())
+            t.sendNotes("alone-1", notes)
+            assertEquals("alone-1", t.expect("kept").getString("sessionId"))
+            val (about, bytes) = recorder.kept["alone-1"]!!
+            assertContentEquals(notes, bytes)
+            assertEquals("Waves", about.title)
+            assertEquals(0.6f, about.window!![1])
+            assertEquals(0, recorder.videos["alone-1"]!!.length().compareTo(session.bytes), "The original is as it was")
+            assertFalse(recorder.arrivingFile!!.exists())
+            t.send("waiting")
+            assertEquals(0, t.expect("waiting").getJSONArray("list").length())
+        }
+    }
+
+    @Test fun aDamagedOrBrokenOffVideoWithNotesIsNotKept() {
+        recorder.recordAlone("alone-1")
+        val key = pairedKey()
+        val notes = ByteArray(600_000) { (it * 13).toByte() }
+        wifi(key).use { t ->
+            t.sendNotes("alone-1", notes, sha = "0".repeat(64))
+            assertEquals("damaged", t.expect("refused").getString("why"))
+            // Too many bytes.
+            t.sendNotes("alone-1", notes, size = 300_000)
+            assertEquals("damaged", t.expect("refused").getString("why"))
+        }
+        wifi(key).use { t ->
+            t.sendNotes("alone-1", notes, upTo = 300_000)
+        }
+        val end = System.currentTimeMillis() + 5_000
+        while (recorder.arrivingFile!!.exists() && System.currentTimeMillis() < end) Thread.sleep(20)
+        assertFalse(recorder.arrivingFile!!.exists(), "Nothing half is left")
+        assertTrue(recorder.kept.isEmpty())
+        // The same connection goes on after a refusal, and a whole one is taken.
+        wifi(key).use { t ->
+            t.sendNotes("alone-1", notes, sha = "0".repeat(64))
+            t.expect("refused")
+            t.sendNotes("alone-1", notes)
+            t.expect("kept")
+        }
+        assertContentEquals(notes, recorder.kept["alone-1"]!!.second)
+    }
+
+    @Test fun videosWithNotesAreRefusedOverBluetoothAndForUnknownSessions() {
+        val key = pairedKey()
+        recorder.recordAlone("alone-1")
+        phone.connect(Road.BLUETOOTH).use { t ->
+            t.sendNotes("alone-1", ByteArray(10))
+            assertEquals("wifi-only", t.refused!!.getString("why"))
+        }
+        wifi(key).use { t ->
+            t.sendNotes("nobody", ByteArray(10))
+            assertEquals("not-found", t.refused!!.getString("why"))
+            t.sendNotes("alone-1", ByteArray(10), size = LinkServer.MOST_BYTES + 1)
+            assertEquals("storage-full", t.refused!!.getString("why"))
+            t.send("match", "sessionId" to "nobody", "noteId" to "n", "noteTitle" to "x")
+            assertEquals("not-found", t.expect("refused").getString("why"))
+        }
+    }
+
+    @Test fun theTabletHearsOfASessionThatHeRecordedAlone() {
+        wifi(pairedKey()).use { t ->
+            t.send("status")
+            t.expect("status")
+            server.recorded(recorder.recordAlone("alone-2"))
+            assertEquals("alone-2", t.expect("recorded").getJSONObject("session").getString("sessionId"))
+        }
+    }
+
     private fun statusUntil(t: PretendTablet, state: String): JSONObject {
         repeat(20) {
             val m = t.expect("status")

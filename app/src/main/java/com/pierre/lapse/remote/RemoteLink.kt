@@ -15,8 +15,12 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.pierre.lapse.data.NotesVideo
+import com.pierre.lapse.data.Session
 import com.pierre.lapse.data.SessionMode
 import com.pierre.lapse.data.SessionStore
+import com.pierre.lapse.media.TimelapseBuilder
+import com.pierre.lapse.media.VideoExporter
 import com.pierre.lapse.ui.Phase
 import com.pierre.lapse.ui.RecordViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -129,6 +133,7 @@ object RemoteLink {
         if (bluetooth) startBluetooth(s)
         startWifi(s)
         watchFinished(s)
+        watchRecorded(s)
         scope.launch { RemoteTablets.of(app).list.collect { announceOnWifi() } }.also { watchers += it }
         // Which tablets are connected and allowed, for the Ready screen.
         scope.launch {
@@ -336,41 +341,89 @@ object RemoteLink {
     private fun measure(sessionId: String): FinishedSession? {
         val note = RemoteNotes.get(sessionId) ?: return null
         val session = SessionStore.get(sessionId) ?: return null
-        val measured = if (note.measured) note else {
-            val video = session.videoPath?.let(::File)?.takeIf { it.isFile }
-            var width = 0
-            var height = 0
-            var ms = 0L
-            if (video != null) {
-                runCatching {
-                    MediaMetadataRetriever().apply {
-                        setDataSource(video.path)
-                        width = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-                        height = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                        ms = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-                        release()
-                    }
+        val measured = if (note.measured) note else factsOf(session, note).also { facts -> RemoteNotes.change(sessionId) { facts } }
+        return finished(session, measured)
+    }
+
+    /** Reads the video of a session, and never writes it. */
+    private fun factsOf(session: Session, note: RemoteNote): RemoteNote {
+        val video = session.videoPath?.let(::File)?.takeIf { it.isFile }
+        var width = 0
+        var height = 0
+        var ms = 0L
+        if (video != null) {
+            runCatching {
+                MediaMetadataRetriever().apply {
+                    setDataSource(video.path)
+                    width = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    height = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    ms = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+                    release()
                 }
             }
-            note.copy(
-                sha256 = video?.let { runCatching { VideoHash.sha256(it) }.getOrNull() },
-                bytes = video?.length() ?: 0,
-                width = width,
-                height = height,
-                videoMs = ms,
-                measured = true,
-            ).also { RemoteNotes.put(sessionId, it) }
         }
-        return FinishedSession(
-            sessionId, measured.noteId, measured.title, session.startedAt, session.focusMs,
-            measured.videoMs, measured.bytes, measured.sha256, measured.width, measured.height, session.frameAtMs,
+        return note.copy(
+            sha256 = video?.let { runCatching { VideoHash.sha256(it) }.getOrNull() },
+            bytes = video?.length() ?: 0,
+            width = width,
+            height = height,
+            videoMs = ms,
+            measured = true,
         )
+    }
+
+    private fun finished(session: Session, facts: RemoteNote) = FinishedSession(
+        session.id, facts.noteId, facts.title, session.startedAt, session.focusMs,
+        facts.videoMs, facts.bytes, facts.sha256, facts.width, facts.height, session.frameAtMs, facts.notesAt > 0,
+    )
+
+    // ---- Sessions that he started on the phone ----
+
+    /** What was measured of sessions that belong to no note yet. */
+    private val freeFacts = java.util.concurrent.ConcurrentHashMap<String, RemoteNote>()
+
+    private fun isRecent(session: Session) = System.currentTimeMillis() - session.startedAt < RECENT_MS
+
+    /** Newest first. Nothing while he has that turned off. */
+    private fun freeSessions(): List<FinishedSession> {
+        if (!RemoteSettings.alsoOwn.value) return emptyList()
+        return SessionStore.sessions.value.filter { it.hasVideo && isRecent(it) && RemoteNotes.get(it.id) == null }.take(MOST_WAITING)
+            .map { finished(it, freeFacts.getOrPut(it.id) { factsOf(it, RemoteNote("", "")) }) }.filter { it.bytes > 0 }
+    }
+
+    /** Tells the tablet about each session that he finishes on the phone, so that his notes come into it right away. */
+    private fun watchRecorded(s: LinkServer) {
+        val before = SessionStore.sessions.value.mapTo(HashSet()) { it.id }
+        scope.launch {
+            SessionStore.sessions.collect { all ->
+                val fresh = all.filter { before.add(it.id) }
+                if (fresh.isEmpty()) return@collect
+                val told = kotlinx.coroutines.withContext(Dispatchers.IO) { freeSessions().filter { free -> fresh.any { it.id == free.sessionId } } }
+                if (server === s) told.forEach(s::recorded)
+            }
+        }.also { watchers += it }
+    }
+
+    /** Puts a video with his notes beside the original. */
+    private fun keep(about: NotesAbout, arrived: File): Refusal? {
+        val session = SessionStore.get(about.sessionId) ?: return Refusal(RefusalReason.NOT_FOUND, "That session is not on the phone any more.")
+        val folder = SessionStore.sessionsDir()
+        val at = System.currentTimeMillis()
+        val video = NotesVideo.video(folder, session.id, at)
+        val frames = VideoExporter.frameCount(arrived.path, 0)
+        if (frames < 1 || !arrived.renameTo(video)) return Refusal(RefusalReason.DAMAGED, "The video with your notes could not be kept.")
+        runCatching { TimelapseBuilder.thumbOf(video, NotesVideo.thumb(folder, session.id, at), session.landscape) }
+        val note = RemoteNotes.get(session.id) ?: (freeFacts[session.id] ?: factsOf(session, RemoteNote("", ""))).copy(noteId = about.noteId, title = about.title)
+        RemoteNotes.put(session.id, note.copy(notesAt = at, notesFrames = frames, corner = NotesVideo.cornerBeside(about.window).name, showsOriginal = false))
+        // Only now, so that something always shows.
+        NotesVideo.files(folder, session.id, but = at).forEach { it.delete() }
+        return null
     }
 
     // ---- The Record screen, as the link sees it ----
 
-    /** Every finished session that belongs to a note, for the road through his Google Drive. */
-    internal fun finishedSessions(): List<FinishedSession> = RemoteNotes.notes.value.keys.mapNotNull { measure(it) }
+    /** Every finished session that Unbound may know about, for the road through his Google Drive. */
+    internal fun finishedSessions(): List<FinishedSession> = RemoteNotes.notes.value.keys.mapNotNull { measure(it) } + freeSessions()
 
     internal object Recorder : LinkRecorder {
         override fun status(): LinkStatus {
@@ -441,9 +494,27 @@ object RemoteLink {
                 .mapNotNull { measure(it) }.sortedBy { it.startedAt }
 
         override fun videoOf(sessionId: String): File? {
-            if (RemoteNotes.get(sessionId) == null) return null // Only sessions the tablet started.
+            // Only sessions that belong to a note, or that Unbound may look for one for.
+            if (RemoteNotes.get(sessionId) == null && !RemoteSettings.alsoOwn.value) return null
             return SessionStore.get(sessionId)?.videoPath?.let(::File)?.takeIf { it.isFile }
         }
+
+        override fun waiting(): List<FinishedSession> =
+            (RemoteNotes.notes.value.filter { it.value.notesAt == 0L }.keys.mapNotNull { id -> SessionStore.get(id)?.takeIf { it.hasVideo && isRecent(it) }?.let { measure(id) } } + freeSessions())
+                .filter { it.bytes > 0 }.sortedByDescending { it.startedAt }.take(MOST_WAITING)
+
+        override fun match(sessionId: String, noteId: String, title: String): Refusal? {
+            val session = SessionStore.get(sessionId) ?: return Refusal(RefusalReason.NOT_FOUND, "That session is not on the phone any more.")
+            if (RemoteNotes.get(sessionId) == null) RemoteNotes.put(sessionId, (freeFacts[sessionId] ?: factsOf(session, RemoteNote("", ""))).copy(noteId = noteId, title = title))
+            // Started from one note and written in another: until his notes are in the video, that can still change.
+            else RemoteNotes.change(sessionId) { if (it.notesAt == 0L) it.copy(noteId = noteId, title = title) else it }
+            return null
+        }
+
+        override fun placeForNotes(sessionId: String): File? =
+            SessionStore.get(sessionId)?.takeIf { it.hasVideo }?.let { File(SessionStore.sessionsDir(), "arriving-$sessionId.mp4") }
+
+        override fun keepNotes(about: NotesAbout, arrived: File): Refusal? = keep(about, arrived)
 
         override fun deviceName(): String =
             Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
@@ -466,5 +537,7 @@ object RemoteLink {
     }
 
     private const val MAX_WIFI_CONNECTIONS = 6
+    private const val RECENT_MS = 14 * 24 * 60 * 60_000L
+    private const val MOST_WAITING = 12
     private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 }

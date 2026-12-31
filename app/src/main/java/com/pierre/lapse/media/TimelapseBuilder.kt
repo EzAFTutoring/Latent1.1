@@ -3,6 +3,7 @@ package com.pierre.lapse.media
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.media.MediaMetadataRetriever
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.ceil
@@ -65,8 +66,23 @@ object TimelapseBuilder {
         return Result(chosen.map { it.focusMs }, chosen.map { it.at }, fps)
     }
 
+    /** The small picture of a finished video, from late in it. */
+    fun thumbOf(video: File, out: File, landscape: Boolean) {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(video.path)
+            val length = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            reader.getFrameAtTime(length * 1000 * 8 / 10, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { writeThumb(it, out, landscape) }
+        } finally {
+            reader.release()
+        }
+    }
+
     private fun writeThumb(src: File, out: File, landscape: Boolean) {
-        val bmp = BitmapFactory.decodeFile(src.path) ?: return
+        writeThumb(BitmapFactory.decodeFile(src.path) ?: return, out, landscape)
+    }
+
+    private fun writeThumb(bmp: Bitmap, out: File, landscape: Boolean) {
         val tw = if (landscape) 480 else 360
         val th = if (landscape) 360 else 480
         val thumb = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)

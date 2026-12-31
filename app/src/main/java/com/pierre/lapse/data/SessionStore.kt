@@ -36,12 +36,19 @@ object SessionStore {
 
     fun add(session: Session) = mutate { list -> listOf(session) + list.filterNot { it.id == session.id } }
 
+    /** Sessions from another phone. The ones that are here already stay as they are. */
+    fun addMissing(sessions: List<Session>) = mutate { list ->
+        val here = list.mapTo(HashSet()) { it.id }
+        list + sessions.filter { here.add(it.id) }
+    }
+
     fun update(session: Session) = mutate { list -> list.map { if (it.id == session.id) session else it } }
 
     fun delete(id: String) {
         val s = get(id) ?: return
         s.videoPath?.let { File(it).delete() }
         s.thumbPath?.let { File(it).delete() }
+        NotesVideo.files(sessionsDir(), id).forEach { it.delete() }
         mutate { list -> list.filterNot { it.id == id } }
     }
 

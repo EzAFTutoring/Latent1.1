@@ -2,9 +2,12 @@ package com.pierre.lapse.remote
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArraySet
@@ -64,6 +67,7 @@ class LinkServer(
                 // A dropped connection or a broken message. Nothing else stops: a session goes on.
             } finally {
                 shut()
+                dropArriving()
             }
         }
 
@@ -97,6 +101,10 @@ class LinkServer(
                 "stop" -> answer(recorder.stop())
                 "sessions" -> sessions(m)
                 "video" -> video(m)
+                "waiting" -> waiting()
+                "match" -> match(m)
+                "keep" -> keep(m)
+                "piece" -> piece(m)
                 else -> Unit // Unknown types are ignored, so either app can be updated first.
             }
         }
@@ -130,8 +138,7 @@ class LinkServer(
             if (!m.has("noteId") || m.isNull("noteId") || noteId.isBlank()) {
                 return refuse(Refusal(RefusalReason.NOT_FOUND, "Unbound did not say which note this session is for."))
             }
-            val title = m.optString("noteTitle").takeIf { m.has("noteTitle") && !m.isNull("noteTitle") }
-                ?.replace(Regex("\\p{Cntrl}"), " ")?.trim()?.take(MAX_TEXT)?.ifBlank { null } ?: "Untitled note"
+            val title = titleIn(m)
             val minutes = if (m.has("minutes") && !m.isNull("minutes")) m.optInt("minutes", 0).takeIf { it in 1..600 } else null
             answer(recorder.start(noteId, title, minutes))
         }
@@ -174,6 +181,74 @@ class LinkServer(
                     at += n
                 } while (!last && !closed)
             }
+        }
+
+        /** Sessions that wait for his notes, for a tablet that puts them in by itself. */
+        private fun waiting() {
+            val list = JSONArray()
+            recorder.waiting().forEach { list.put(sessionJson(it)) }
+            send(JSONObject().put("type", "waiting").put("list", list))
+        }
+
+        private fun match(m: JSONObject) {
+            val id = m.optString("sessionId").take(MAX_TEXT)
+            val noteId = m.optString("noteId").take(MAX_TEXT)
+            if (noteId.isBlank()) return refuse(Refusal(RefusalReason.NOT_FOUND, "Unbound did not say which note this session is for."))
+            val refusal = recorder.match(id, noteId, titleIn(m))
+            if (refusal != null) refuse(refusal) else send(JSONObject().put("type", "matched").put("sessionId", id))
+        }
+
+        /** A video with his notes on its way here. */
+        private inner class Arriving(val about: NotesAbout, val file: File) {
+            val digest: MessageDigest = MessageDigest.getInstance("SHA-256")
+            val out = FileOutputStream(file)
+            var at = 0L
+        }
+
+        private var arriving: Arriving? = null
+
+        private fun keep(m: JSONObject) {
+            if (road != Road.WIFI) return refuse(Refusal(RefusalReason.WIFI_ONLY, "Videos only go over Wi-Fi. Put the phone and tablet on the same network, then try again."))
+            dropArriving()
+            val about = aboutIn(m)
+            val place = about?.let { recorder.placeForNotes(it.sessionId) }
+                ?: return refuse(Refusal(RefusalReason.NOT_FOUND, "That session is not on the phone any more."))
+            if (about.bytes !in 1..MOST_BYTES || (place.parentFile?.usableSpace ?: 0) < about.bytes + SPARE_BYTES) {
+                return refuse(Refusal(RefusalReason.STORAGE_FULL, "The phone has no room for the video with your notes."))
+            }
+            arriving = Arriving(about, place)
+            send(JSONObject().put("type", "go").put("sessionId", about.sessionId))
+        }
+
+        /** The bytes of a piece always come in the very next frame. */
+        private fun piece(m: JSONObject) {
+            val frame = Framing.read(input) ?: throw LinkBroken("Connection ended before the bytes of a piece")
+            val bytes = cipher?.open(frame) ?: frame
+            val now = arriving ?: return
+            if (m.optString("sessionId") != now.about.sessionId || m.optLong("from", -1) != now.at || now.at + bytes.size > now.about.bytes) {
+                dropArriving()
+                return refuse(Refusal(RefusalReason.DAMAGED, "The video with your notes did not arrive in one piece."))
+            }
+            now.out.write(bytes)
+            now.digest.update(bytes)
+            now.at += bytes.size
+            if (!m.optBoolean("last")) return
+            now.out.fd.sync()
+            now.out.close()
+            arriving = null
+            val sha = now.digest.digest().joinToString("") { "%02x".format(it) }
+            val refusal = if (now.at == now.about.bytes && sha.equals(now.about.sha256, ignoreCase = true)) recorder.keepNotes(now.about, now.file)
+            else Refusal(RefusalReason.DAMAGED, "The video with your notes did not arrive in one piece.")
+            now.file.delete()
+            if (refusal != null) refuse(refusal) else send(JSONObject().put("type", "kept").put("sessionId", now.about.sessionId))
+        }
+
+        private fun dropArriving() {
+            arriving?.let {
+                runCatching { it.out.close() }
+                it.file.delete()
+            }
+            arriving = null
         }
 
         internal fun send(json: JSONObject) = sendWithBytes(json, null)
@@ -225,6 +300,9 @@ class LinkServer(
 
     /** Sends `finished` to every connected tablet. Call only once the video and its SHA-256 are complete. */
     fun finished(session: FinishedSession) = broadcast(JSONObject().put("type", "finished").put("session", sessionJson(session)))
+
+    /** He finished a session that belongs to no note yet. Unbound may find the note that he was writing in. */
+    fun recorded(session: FinishedSession) = broadcast(JSONObject().put("type", "recorded").put("session", sessionJson(session)))
 
     /** Pierre removed a tablet: forget its key and end its connections. */
     fun removeTablet(address: String) {
@@ -291,8 +369,26 @@ class LinkServer(
             put("sha256", s.sha256 ?: JSONObject.NULL)
             put("width", s.width)
             put("height", s.height)
+            if (s.hasNotes) put("notes", true)
             if (withTimes && s.frameAt.isNotEmpty()) put("frameAt", JSONArray().also { times -> s.frameAt.forEach { times.put(it) } })
         }
+
+        internal fun titleIn(m: JSONObject): String = m.optString("noteTitle").takeIf { m.has("noteTitle") && !m.isNull("noteTitle") }
+            ?.replace(Regex("\\p{Cntrl}"), " ")?.trim()?.take(MAX_TEXT)?.ifBlank { null } ?: "Untitled note"
+
+        /** What comes with a video with notes, on every road. Null if something is missing. */
+        internal fun aboutIn(m: JSONObject): NotesAbout? {
+            val id = m.optString("sessionId").take(MAX_TEXT)
+            val sha = m.optString("sha256")
+            val bytes = m.optLong("bytes")
+            if (id.isBlank() || sha.length != 64 || bytes <= 0) return null
+            val window = m.optJSONArray("window")?.takeIf { it.length() == 4 }?.let { w -> List(4) { w.optDouble(it, 0.0).toFloat().coerceIn(0f, 1f) } }
+            return NotesAbout(id, m.optString("noteId").take(MAX_TEXT), titleIn(m), bytes, sha, window)
+        }
+
+        /** Far more than ten seconds of video. */
+        const val MOST_BYTES = 300L * 1024 * 1024
+        private const val SPARE_BYTES = 200L * 1024 * 1024
 
         /** The TXT record `id`: the first 8 hex characters of the key's SHA-256. */
         fun nsdId(key: ByteArray): String =

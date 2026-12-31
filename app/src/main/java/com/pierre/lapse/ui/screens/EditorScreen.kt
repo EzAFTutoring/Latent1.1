@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pierre.lapse.data.AppSettings
+import com.pierre.lapse.data.NotesVideo
 import com.pierre.lapse.data.SessionStore
 import com.pierre.lapse.media.Corner
 import com.pierre.lapse.media.OverlayRenderer
@@ -80,6 +81,7 @@ import com.pierre.lapse.media.Sticker
 import com.pierre.lapse.media.TimerStyle
 import com.pierre.lapse.media.VideoExporter
 import com.pierre.lapse.media.formatClock
+import com.pierre.lapse.remote.RemoteNotes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -92,7 +94,9 @@ private val EMOJI = listOf("🔥", "📚", "💻", "🎯", "☕", "✅", "🧠",
 
 @Composable
 fun EditorScreen(sessionId: String, onBack: () -> Unit) {
-    val session = remember(sessionId) { SessionStore.get(sessionId) }
+    val notes = RemoteNotes.of(LocalContext.current)
+    val shown = remember(sessionId) { SessionStore.get(sessionId)?.let { NotesVideo.shown(it, notes.value[sessionId], SessionStore.sessionsDir()) } }
+    val session = shown?.session
     val path = session?.videoPath
     if (session == null || path == null || !File(path).exists()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -119,7 +123,7 @@ fun EditorScreen(sessionId: String, onBack: () -> Unit) {
     var position by remember { mutableFloatStateOf(0.5f) }
     var showTimer by remember { mutableStateOf(AppSettings.current.timerOverlay) }
     var showTag by remember { mutableStateOf(true) }
-    var corner by remember { mutableStateOf(Corner.BOTTOM_LEFT) }
+    var corner by remember { mutableStateOf(shown?.corner ?: Corner.BOTTOM_LEFT) }
     var style by remember { mutableStateOf(TimerStyle.CLASSIC) }
     var live by remember { mutableStateOf(AppSettings.current.liveTimer) }
     val stickers = remember { mutableStateListOf<Sticker>() }
