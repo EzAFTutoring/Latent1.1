@@ -63,7 +63,9 @@ def record_button():
     if not found: shot("no-button"); fail("no record button")
     return max(found, key=lambda f: f[0])[1]
 def sessions():
-    return json.loads(sh("exec-out", "run-as", P, "cat", "files/sessions.json") or "[]")
+    # Not there before the first session.
+    text = sh("exec-out", "run-as", P, "cat", "files/sessions.json")
+    return json.loads(text) if text.startswith("[") else []
 def start():
     shell("logcat -c; logcat -b crash -c")
     shell(f"am start -W -n {P}/.MainActivity"); time.sleep(5)
