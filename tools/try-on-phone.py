@@ -118,11 +118,14 @@ if min(gaps) < 0 or at[0] < 0 or at[-1] > n["endedAt"] - n["startedAt"]: fail("t
 if not 22_000 < max(gaps) < 45_000: fail("the break does not show in the times")
 print("PASS every picture has its time, with the break")
 tap("Sessions"); time.sleep(1); shot("sessions"); alive("in the sessions")
+def scroll_to(text, tries=14):
+    for _ in range(tries):
+        n = find(text)
+        if n is not None and box(n)[3] < 2050: return n
+        shell("input swipe 500 1500 500 900 300"); time.sleep(0.8)
+    shot("missing-" + re.sub(r"\W", "", text)); fail("cannot find " + text)
 tap("Settings"); time.sleep(1)
-for _ in range(8):
-    if find("Find each other through Google Drive") is not None: break
-    shell("input swipe 500 1500 500 700 300"); time.sleep(1)
-shell("input swipe 500 1300 500 900 300"); time.sleep(1); shot("settings-off")
+scroll_to("Find each other through Google Drive"); shot("settings-off")
 def switch(label):
     y = box(find(label)); mid = (y[1] + y[3]) // 2
     row = [k for k in nodes() if k.get("checkable") == "true" and box(k)[1] <= mid <= box(k)[3]]
@@ -134,4 +137,129 @@ tapn(switch("Find each other through Google Drive")); time.sleep(12); alive("aft
 print("PASS both switches, without a crash. On screen:", [k.get("text") for k in nodes() if k.get("text")][:30])
 shell("input keyevent 4"); time.sleep(2); start(); alive("after coming back"); shot("again")
 print("PASS it starts again")
+
+# ---- A tablet on the same Wi-Fi puts his notes into a session ----
+import hashlib, socket, struct
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+key = os.urandom(32)
+tablets = json.dumps([{"address": "AA:BB:CC:DD:EE:FF", "name": "Test tablet", "key": base64.b64encode(key).decode(), "addedAt": 1}])
+shell(f"am force-stop {P}")
+open("t.json", "w").write(tablets)
+sh("push", "t.json", "/data/local/tmp/t.json"); shell("chmod 644 /data/local/tmp/t.json")
+shell(f"run-as {P} mkdir -p no_backup; cat /data/local/tmp/t.json | run-as {P} sh -c 'cat > no_backup/remote_tablets.json'")
+start(); time.sleep(4); alive("with a tablet")
+uid = re.search(r"(?:userId|appId)=(\d+)", shell(f"dumpsys package {P}")).group(1)
+ports = set()
+for line in shell("cat /proc/net/tcp /proc/net/tcp6").splitlines():
+    f = line.split()
+    if len(f) > 7 and f[3] == "0A" and f[7] == uid: ports.add(int(f[1].rsplit(":", 1)[1], 16))
+print("listening on", ports)
+if not ports: fail("Lapse does not listen on Wi-Fi")
+sh("forward", "tcp:5599", f"tcp:{ports.pop()}", check=True)
+class Tablet:
+    def __init__(self):
+        self.s = socket.create_connection(("127.0.0.1", 5599)); self.s.settimeout(30); self.out = 0; self.inn = 0
+    def raw(self, b):
+        n = os.urandom(12); f = n + AESGCM(key).encrypt(n, b, struct.pack(">q", self.out)); self.out += 1
+        self.s.sendall(struct.pack(">I", len(f)) + f)
+    def send(self, **m): self.raw(json.dumps(m).encode())
+    def read(self, n):
+        b = b""
+        while len(b) < n:
+            c = self.s.recv(n - len(b))
+            if not c: fail("the phone closed the connection")
+            b += c
+        return b
+    def frame(self):
+        f = self.read(struct.unpack(">I", self.read(4))[0]); p = AESGCM(key).decrypt(f[:12], f[12:], struct.pack(">q", self.inn)); self.inn += 1
+        return p
+    def until(self, kind):
+        while True:
+            m = json.loads(self.frame())
+            if m["type"] == kind: return m
+            if m["type"] == "refused": fail(str(m))
+def pulled(path): return subprocess.run([adb, "exec-out", "run-as", P, "cat", path], capture_output=True).stdout
+def kept(name):
+    text = pulled("files/" + name).decode(errors="replace")
+    return json.loads(text) if text[:1] in "[{" else None
+def hashes():
+    names = shell(f"run-as {P} ls files/sessions").split()
+    return {x: hashlib.sha256(pulled("files/sessions/" + x)).hexdigest() for x in names}
+tab = Tablet()
+tab.send(type="hello", version=1, app="Unbound", device="Test tablet"); print("the phone is", tab.until("welcome")["device"])
+tab.send(type="waiting"); waiting = tab.until("waiting")["list"]
+if {w["sessionId"] for w in waiting} != {s["id"], n["id"]} or any(w["noteId"] for w in waiting): fail(f"waiting: {waiting}")
+one = next(w for w in waiting if w["sessionId"] == n["id"])
+if len(one["frameAt"]) != len(at): fail("the times of the pictures did not come")
+tab.send(type="match", sessionId=n["id"], noteId="note-9", noteTitle="Waves"); tab.until("matched")
+tab.send(type="video", sessionId=n["id"], **{"from": 0}); video = b""
+while True:
+    c = tab.until("chunk"); video += tab.frame()
+    if c["last"]: break
+if hashlib.sha256(video).hexdigest() != one["sha256"]: fail("the video did not arrive whole")
+before = hashes()
+notes = pulled(s["videoPath"])  # Any other real video will do.
+tab.send(type="keep", sessionId=n["id"], noteId="note-9", noteTitle="Waves", bytes=len(notes), sha256=hashlib.sha256(notes).hexdigest(), window=[0.26, 0.62, 0.74, 0.98])
+tab.until("go")
+for a in range(0, len(notes), 262144):
+    part = notes[a:a + 262144]
+    tab.send(type="piece", sessionId=n["id"], last=a + len(part) == len(notes), **{"from": a}); tab.raw(part)
+tab.until("kept")
+tab.send(type="waiting")
+if [w["sessionId"] for w in tab.until("waiting")["list"]] != [s["id"]]: fail("it still waits")
+time.sleep(1); alive("after the notes came"); after = hashes(); fresh = {k: v for k, v in after.items() if k not in before}
+print("new files:", sorted(fresh))
+if any(after.get(k) != v for k, v in before.items()): fail("an original changed")
+if sorted(x.rsplit(".", 1)[1] for x in fresh) != ["jpg", "mp4"] or hashlib.sha256(notes).hexdigest() not in fresh.values(): fail("the video with notes is not there")
+mine = kept("remote_sessions.json")[n["id"]]
+print("kept:", mine)
+if mine["noteId"] != "note-9" or mine["corner"] != "TOP_LEFT" or mine["notesFrames"] < 5: fail("what is known about it is wrong")
+tap("Sessions"); time.sleep(2); shot("sessions-with-notes")
+if find("With your notes") is None: fail("the gallery does not show it")
+tapn(find("With your notes")); time.sleep(4); alive("in the session"); shot("session-with-notes")
+tap("Original"); time.sleep(2); shot("session-original")
+if not kept("remote_sessions.json")[n["id"]]["showsOriginal"]: fail("he cannot go back to the original")
+tap("With my notes"); time.sleep(1)
+print("PASS a session started on the phone shows the video with his notes, and the original is unchanged")
+shell("input keyevent 4"); time.sleep(1)
+
+# ---- Everything onto a new phone ----
+tap("Settings"); time.sleep(1)
+tapn(scroll_to("Save all to a file")); time.sleep(3); shot("pick-a-place")
+tap("SAVE" if find("SAVE") is not None else "Save"); time.sleep(4)
+scroll_to("Save all to a file")
+end = time.time() + 60
+while not any("Saved and checked" in (k.get("text") or "") for k in nodes()):
+    if time.time() > end: shot("not-moved"); fail("the file was not saved")
+    time.sleep(1)
+shot("moved-out"); print([k.get("text") for k in nodes() if "Saved and checked" in (k.get("text") or "")])
+files, all_sessions, all_notes = hashes(), sessions(), kept("remote_sessions.json")
+print("the file:", shell("ls -la /sdcard/Download /sdcard/Documents").strip())
+sh("uninstall", P, check=True)
+sh("install", new, check=True)
+for p in ("CAMERA", "BLUETOOTH_CONNECT", "POST_NOTIFICATIONS"): shell(f"pm grant {P} android.permission.{p}")
+start(); tap("Sessions"); time.sleep(1); shot("new-phone-empty")
+if sessions(): fail("the new phone is not empty")
+def bring():
+    tap("Settings"); time.sleep(1)
+    tapn(scroll_to("Bring sessions in")); time.sleep(4); shot("pick-the-file")
+    row = next((k for k in nodes() if (k.get("text") or "").startswith("Lapse sessions")), None)
+    if row is None: fail("the file is not in the list")
+    tapn(row); time.sleep(5)
+bring()
+end = time.time() + 60
+while len(sessions()) < 2:
+    if time.time() > end: shot("not-brought"); fail("the sessions did not come")
+    time.sleep(1)
+time.sleep(2); alive("after bringing them in"); scroll_to("Bring sessions in"); shot("moved-in")
+if sessions() != all_sessions: fail(f"not the same sessions: {sessions()}")
+if hashes() != files: fail("not the same videos")
+if kept("remote_sessions.json") != all_notes: fail("the notes got lost")
+tap("Sessions"); time.sleep(2); shot("new-phone-full")
+tapn(find("With your notes")); time.sleep(4); alive("in a moved session"); shot("new-phone-session"); shell("input keyevent 4"); time.sleep(1)
+# Once more: nothing doubles.
+bring(); time.sleep(3)
+if len(sessions()) != 2 or hashes() != files: fail("bringing it in twice changed something")
+start(); alive("at the end")
+print("PASS the whole gallery is on a new phone, every video the same to the last byte")
 print(shell("logcat -d | grep -E 'LapseDrive|AndroidRuntime' | tail -20"))

@@ -5,7 +5,7 @@ on:
 jobs:
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,7 +18,7 @@ jobs:
         with:
           gradle-version: "8.9"
       - run: nohup bash tools/start-emulator.sh > /tmp/start-emulator.log 2>&1 &
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick python3-cryptography > /dev/null
       - run: |
           gradle :app:assembleDebug
           cp app/build/outputs/apk/debug/*.apk /tmp/new.apk
@@ -29,4 +29,4 @@ jobs:
           touch /tmp/build-done
       - run: |
           timeout 600 bash -c 'until [ -f /tmp/emulator-ready ]; do [ ! -f /tmp/emulator-failed ] || exit 1; sleep 3; done' || { cat /tmp/start-emulator.log; exit 1; }
-      - run: python3 tools/try-on-phone.py /tmp/old.apk /tmp/new.apk
+      - run: /usr/bin/python3 tools/try-on-phone.py /tmp/old.apk /tmp/new.apk
