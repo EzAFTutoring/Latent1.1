@@ -373,7 +373,9 @@ class LinkServerTest {
 
     private fun PretendTablet.sendNotes(id: String, bytes: ByteArray, sha: String = sha256(bytes), upTo: Int = bytes.size, size: Long = bytes.size.toLong()) {
         send("keep", "sessionId" to id, "noteId" to "note-9", "noteTitle" to "Waves", "bytes" to size, "sha256" to sha, "window" to JSONArray(listOf(0.25, 0.6, 0.75, 0.97)))
-        val go = receive() ?: return
+        // The phone may send a status by itself in between.
+        var go = receive() ?: return
+        while (go.getString("type") == "status") go = receive() ?: return
         if (go.getString("type") != "go") {
             refused = go
             return
