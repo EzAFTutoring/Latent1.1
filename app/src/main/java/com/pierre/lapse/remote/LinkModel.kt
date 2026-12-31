@@ -78,7 +78,7 @@ interface LinkRecorder {
     /** Sessions of the last two weeks with a video that has no notes in it yet, newest first. Also ones that he started on the phone. */
     fun waiting(): List<FinishedSession>
 
-    /** The session belongs to this note from now on, unless it belongs to one already. */
+    /** The session belongs to this note from now on, unless a video with his notes came back for it already. */
     fun match(sessionId: String, noteId: String, title: String): Refusal?
 
     /** Where to put a video with notes while it arrives, or null if there is no such session. */

@@ -506,6 +506,8 @@ object RemoteLink {
         override fun match(sessionId: String, noteId: String, title: String): Refusal? {
             val session = SessionStore.get(sessionId) ?: return Refusal(RefusalReason.NOT_FOUND, "That session is not on the phone any more.")
             if (RemoteNotes.get(sessionId) == null) RemoteNotes.put(sessionId, (freeFacts[sessionId] ?: factsOf(session, RemoteNote("", ""))).copy(noteId = noteId, title = title))
+            // Started from one note and written in another: until his notes are in the video, that can still change.
+            else RemoteNotes.change(sessionId) { if (it.notesAt == 0L) it.copy(noteId = noteId, title = title) else it }
             return null
         }
 
