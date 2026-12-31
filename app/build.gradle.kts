@@ -11,8 +11,8 @@ android {
         applicationId = "com.pierre.lapse"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
     }
 
     // A fixed key, so every build can install over the previous one without wiping your sessions.
@@ -77,6 +77,9 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraX")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Google's sign-in, only for "Find each other through Google Drive". 21.2.0 fits this Kotlin and compileSdk 34.
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     // Only for the tests in app/src/test (gradle :app:testDebugUnitTest). Not part of the app.
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:1.9.24")

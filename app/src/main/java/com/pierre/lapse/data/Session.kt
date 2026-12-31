@@ -19,6 +19,9 @@ enum class SessionMode(val label: String) {
  *
  * [frameFocusMs] holds, for every frame of the saved timelapse video, the focus time that had
  * elapsed when that frame was captured. The editor uses it to draw a running timer on exports.
+ *
+ * [frameAtMs] holds, for the same frames, the milliseconds from [startedAt] by the phone's clock, so
+ * breaks count. Empty for sessions from before 1.5.0.
  */
 data class Session(
     val id: String,
@@ -35,6 +38,7 @@ data class Session(
     val frameFocusMs: List<Long>,
     val videoFps: Int,
     val landscape: Boolean = false,
+    val frameAtMs: List<Long> = emptyList(),
 ) {
     val hasVideo: Boolean get() = videoPath != null
 
@@ -53,14 +57,14 @@ data class Session(
         put("frameFocusMs", JSONArray().also { arr -> frameFocusMs.forEach { arr.put(it) } })
         put("videoFps", videoFps)
         put("landscape", landscape)
+        if (frameAtMs.isNotEmpty()) put("frameAtMs", JSONArray().also { arr -> frameAtMs.forEach { arr.put(it) } })
     }
 
     companion object {
         fun fromJson(o: JSONObject): Session {
-            val frames = o.optJSONArray("frameFocusMs")
-            val frameList = ArrayList<Long>()
-            if (frames != null) {
-                for (i in 0 until frames.length()) frameList.add(frames.optLong(i))
+            fun longs(key: String): List<Long> {
+                val array = o.optJSONArray(key) ?: return emptyList()
+                return (0 until array.length()).map { array.optLong(it) }
             }
             return Session(
                 id = o.getString("id"),
@@ -74,9 +78,10 @@ data class Session(
                 pomodoroRounds = o.optInt("pomodoroRounds"),
                 videoPath = o.optStringOrNull("videoPath"),
                 thumbPath = o.optStringOrNull("thumbPath"),
-                frameFocusMs = frameList,
+                frameFocusMs = longs("frameFocusMs"),
                 videoFps = o.optInt("videoFps", 30),
                 landscape = o.optBoolean("landscape", false),
+                frameAtMs = longs("frameAtMs"),
             )
         }
 

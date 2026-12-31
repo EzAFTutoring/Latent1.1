@@ -120,11 +120,13 @@ object RemoteLink {
 
     @Synchronized
     fun turnOn() {
-        if (server != null || !RemoteSettings.on.value || !hasBluetoothPermission(app)) return
+        // A tablet that came through his Drive needs only Wi-Fi, so then no Bluetooth permission either.
+        val bluetooth = RemoteSettings.on.value && hasBluetoothPermission(app)
+        if (server != null || (!bluetooth && !RemoteSettings.drive.value)) return
         val s = LinkServer(Recorder, RemoteTablets.of(app), ::ask)
         server = s
         s.startTicker()
-        startBluetooth(s)
+        if (bluetooth) startBluetooth(s)
         startWifi(s)
         watchFinished(s)
         scope.launch { RemoteTablets.of(app).list.collect { announceOnWifi() } }.also { watchers += it }
@@ -157,6 +159,12 @@ object RemoteLink {
         btLine = ""
         wifiLine = ""
         _summary.value = ""
+    }
+
+    /** After one of the two switches changed. */
+    fun restart() {
+        turnOff()
+        turnOn()
     }
 
     fun removeTablet(address: String) {
@@ -289,10 +297,12 @@ object RemoteLink {
 
     // ---- Asking Pierre ----
 
-    private fun ask(tabletName: String, again: Boolean): Boolean {
+    private val askLock = Any()
+
+    internal fun ask(tabletName: String, again: Boolean): Boolean {
         // Only with Lapse on screen, where Pierre can see the question.
         if (!visible) return false
-        synchronized(this) {
+        synchronized(askLock) {
             val request = ApprovalRequest(tabletName, again, CompletableFuture())
             _approval.value = request
             return try {
@@ -353,13 +363,16 @@ object RemoteLink {
         }
         return FinishedSession(
             sessionId, measured.noteId, measured.title, session.startedAt, session.focusMs,
-            measured.videoMs, measured.bytes, measured.sha256, measured.width, measured.height,
+            measured.videoMs, measured.bytes, measured.sha256, measured.width, measured.height, session.frameAtMs,
         )
     }
 
     // ---- The Record screen, as the link sees it ----
 
-    private object Recorder : LinkRecorder {
+    /** Every finished session that belongs to a note, for the road through his Google Drive. */
+    internal fun finishedSessions(): List<FinishedSession> = RemoteNotes.notes.value.keys.mapNotNull { measure(it) }
+
+    internal object Recorder : LinkRecorder {
         override fun status(): LinkStatus {
             val model = vm ?: return LinkStatus(LinkState.CLOSED)
             val st = model.state.value

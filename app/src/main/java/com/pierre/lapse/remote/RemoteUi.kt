@@ -5,6 +5,7 @@ import android.app.Activity
 import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +47,7 @@ import com.pierre.lapse.ui.SectionCard
 import kotlinx.coroutines.delay
 
 /**
- * Wraps Lapse's screens. With Connect to Unbound off it only shows [content] and does nothing else.
+ * Wraps Lapse's screens. With both switches for Unbound off it only shows [content] and does nothing else.
  * With it on: the link starts, the Record screen becomes the Ready screen while idle (preview on,
  * screen kept on and dimmed), and Pierre is asked before a new tablet may control Lapse.
  */
@@ -59,7 +60,10 @@ fun RemoteLinkHost(
 ) {
     val context = LocalContext.current
     RemoteLink.init(context)
-    val on by RemoteSettings.on.collectAsState()
+    DriveRoad.init(context)
+    val near by RemoteSettings.on.collectAsState()
+    val drive by RemoteSettings.drive.collectAsState()
+    val on = near || drive
     val state by recordVm.state.collectAsState()
     val connected by RemoteLink.connected.collectAsState()
     val approval by RemoteLink.approval.collectAsState()
@@ -122,6 +126,10 @@ fun RemoteLinkHost(
     }
 }
 
+private fun onScreen(visible: Boolean) {
+    RemoteLink.setVisible(visible)
+    DriveRoad.setVisible(visible)
+}
 
 @Composable
 private fun RemoteLinkEffects(
@@ -144,14 +152,14 @@ private fun RemoteLinkEffects(
     // "Visible" is what Android means by started: on screen, also side by side with another app.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) RemoteLink.setVisible(true)
-            if (event == Lifecycle.Event.ON_STOP) RemoteLink.setVisible(false)
+            if (event == Lifecycle.Event.ON_START) onScreen(true)
+            if (event == Lifecycle.Event.ON_STOP) onScreen(false)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        RemoteLink.setVisible(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        onScreen(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            RemoteLink.setVisible(false)
+            onScreen(false)
         }
     }
     LaunchedEffect(state.phase) { RemoteLink.stateChanged() }
@@ -198,15 +206,22 @@ fun RemoteSection() {
     val on by RemoteSettings.on.collectAsState()
     val tablets by RemoteTablets.of(context).list.collectAsState()
     val summary by RemoteLink.summary.collectAsState()
+    DriveRoad.init(context)
+    val drive by RemoteSettings.drive.collectAsState()
+    val driveLine by DriveRoad.line.collectAsState()
+    val signIn by DriveRoad.signIn.collectAsState()
+    val sending by DriveRoad.sending.collectAsState()
     var denied by remember { mutableStateOf(false) }
 
     val askNearby = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         denied = !granted
         if (granted) {
             RemoteSettings.set(context, true)
-            RemoteLink.turnOn()
+            RemoteLink.restart()
         }
     }
+    val askGoogle = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { DriveRoad.answered(it.data) }
+    fun signInToGoogle() = DriveRoad.turnOn { askGoogle.launch(IntentSenderRequest.Builder(it).build()) }
 
     SectionCard("Unbound on the tablet") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,11 +230,11 @@ fun RemoteSection() {
                 Switch(checked = on, onCheckedChange = { want ->
                     if (!want) {
                         RemoteSettings.set(context, false)
-                        RemoteLink.turnOff()
+                        RemoteLink.restart()
                     } else if (RemoteLink.hasBluetoothPermission(context)) {
                         denied = false
                         RemoteSettings.set(context, true)
-                        RemoteLink.turnOn()
+                        RemoteLink.restart()
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         askNearby.launch(Manifest.permission.BLUETOOTH_CONNECT)
                     }
@@ -234,6 +249,18 @@ fun RemoteSection() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Find each other through Google Drive", Modifier.weight(1f))
+                Switch(checked = drive, onCheckedChange = { want -> if (want) signInToGoogle() else DriveRoad.turnOff() })
+            }
+            Text(
+                sending?.let { "Sending the video of $it to your Drive." } ?: driveLine.ifBlank {
+                    if (drive) "Starting." else "Off: Lapse never signs in or uses the internet. With it on, no Bluetooth pairing is needed, and videos also come through when the tablet is on another network. Use the same Google account as in Unbound."
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            if (drive && signIn) TextButton(onClick = { signInToGoogle() }) { Text("Sign in to Google") }
             if (tablets.isNotEmpty()) {
                 Text("Allowed tablets", fontWeight = FontWeight.Medium)
                 tablets.forEach { t ->

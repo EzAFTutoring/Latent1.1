@@ -32,6 +32,8 @@ data class FinishedSession(
     val sha256: String?,
     val width: Int,
     val height: Int,
+    /** Milliseconds from [startedAt] to each picture of the video, by the phone's clock. Empty for sessions from before 1.5.0. */
+    val frameAt: List<Long> = emptyList(),
 )
 
 enum class RefusalReason(val wire: String) {

@@ -295,7 +295,10 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private class Video(val path: String, val thumbPath: String?, val frameFocusMs: List<Long>, val fps: Int)
+    private class Video(val path: String, val thumbPath: String?, val frameFocusMs: List<Long>, val frameAt: List<Long>, val fps: Int) {
+        /** From the start of the session, which can never be after its first picture. */
+        fun frameAtMs(startedAt: Long) = frameAt.map { (it - startedAt).coerceAtLeast(0) }
+    }
 
     /** Builds the timelapse video and thumbnail. Returns null if there are too few frames or it fails. */
     private fun makeVideo(
@@ -310,7 +313,7 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
         val thumb = File(dir, "$id.jpg")
         return try {
             val result = TimelapseBuilder.build(frames, video, thumb, landscape, onProgress)
-            Video(video.path, thumb.takeIf { it.exists() }?.path, result.frameFocusMs, result.fps)
+            Video(video.path, thumb.takeIf { it.exists() }?.path, result.frameFocusMs, result.frameAt, result.fps)
         } catch (e: Exception) {
             video.delete()
             thumb.delete()
@@ -340,6 +343,7 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
             frameFocusMs = frameFocus,
             videoFps = fps,
             landscape = videoPath != null && st.landscape,
+            frameAtMs = video?.frameAtMs(sessionStart).orEmpty(),
         )
     }
 
@@ -571,6 +575,7 @@ class RecordViewModel(app: Application) : AndroidViewModel(app) {
                 frameFocusMs = video?.frameFocusMs.orEmpty(),
                 videoFps = video?.fps ?: 30,
                 landscape = video != null && draft.landscape,
+                frameAtMs = video?.frameAtMs(draft.startedAt).orEmpty(),
             )
         )
         dir.deleteRecursively()

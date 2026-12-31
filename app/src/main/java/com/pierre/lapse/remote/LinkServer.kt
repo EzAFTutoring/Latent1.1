@@ -145,7 +145,10 @@ class LinkServer(
         private fun sessions(m: JSONObject) {
             val noteId = m.optString("noteId").take(MAX_TEXT)
             val list = JSONArray()
-            if (noteId.isNotBlank()) recorder.finishedFor(noteId).forEach { list.put(sessionJson(it)) }
+            if (noteId.isNotBlank()) {
+                val found = recorder.finishedFor(noteId)
+                found.forEachIndexed { i, s -> list.put(sessionJson(s, withTimes = i >= found.size - SESSIONS_WITH_TIMES)) }
+            }
             send(JSONObject().put("type", "sessions").put("list", list))
         }
 
@@ -265,19 +268,6 @@ class LinkServer(
         put("noteId", s.noteId ?: JSONObject.NULL)
     }
 
-    private fun sessionJson(s: FinishedSession) = JSONObject().apply {
-        put("sessionId", s.sessionId)
-        put("noteId", s.noteId)
-        put("title", s.title)
-        put("startedAt", s.startedAt)
-        put("focusedMs", s.focusedMs)
-        put("videoMs", s.videoMs)
-        put("bytes", s.bytes)
-        put("sha256", s.sha256 ?: JSONObject.NULL)
-        put("width", s.width)
-        put("height", s.height)
-    }
-
     companion object {
         const val VERSION = 1
         const val SERVICE_NAME = "Lapse link"
@@ -287,6 +277,22 @@ class LinkServer(
         /** Video bytes per chunk. Well under the 1 MB frame limit, even with encryption. */
         const val CHUNK = 256 * 1024
         private const val MAX_TEXT = 200
+        private const val SESSIONS_WITH_TIMES = 100
+
+        /** The messages of a road are at most 1 MB, so only the newest sessions carry the times of their pictures. */
+        fun sessionJson(s: FinishedSession, withTimes: Boolean = true) = JSONObject().apply {
+            put("sessionId", s.sessionId)
+            put("noteId", s.noteId)
+            put("title", s.title)
+            put("startedAt", s.startedAt)
+            put("focusedMs", s.focusedMs)
+            put("videoMs", s.videoMs)
+            put("bytes", s.bytes)
+            put("sha256", s.sha256 ?: JSONObject.NULL)
+            put("width", s.width)
+            put("height", s.height)
+            if (withTimes && s.frameAt.isNotEmpty()) put("frameAt", JSONArray().also { times -> s.frameAt.forEach { times.put(it) } })
+        }
 
         /** The TXT record `id`: the first 8 hex characters of the key's SHA-256. */
         fun nsdId(key: ByteArray): String =

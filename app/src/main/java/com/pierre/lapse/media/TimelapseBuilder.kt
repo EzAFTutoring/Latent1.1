@@ -17,7 +17,7 @@ object TimelapseBuilder {
     private const val TARGET_SECONDS = 10
     private const val MAX_FPS = 30
 
-    data class Result(val frameFocusMs: List<Long>, val fps: Int)
+    data class Result(val frameFocusMs: List<Long>, val frameAt: List<Long>, val fps: Int)
 
     /**
      * Condenses captured frames into a clip of about ten seconds. Long sessions are sampled down
@@ -62,7 +62,7 @@ object TimelapseBuilder {
         last?.recycle()
 
         writeThumb(chosen[chosen.size / 2].file, thumbOut, landscape)
-        return Result(chosen.map { it.focusMs }, fps)
+        return Result(chosen.map { it.focusMs }, chosen.map { it.at }, fps)
     }
 
     private fun writeThumb(src: File, out: File, landscape: Boolean) {

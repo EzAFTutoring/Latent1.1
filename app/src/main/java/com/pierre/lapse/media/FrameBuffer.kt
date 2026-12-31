@@ -12,7 +12,8 @@ import java.io.FileOutputStream
  */
 class FrameBuffer(private val dir: File, private val maxFrames: Int = 600) {
 
-    data class Frame(val file: File, val focusMs: Long)
+    /** [at] is the phone's clock when the picture was taken, so that Unbound can show the writing of the same moment. */
+    data class Frame(val file: File, val focusMs: Long, val at: Long)
 
     private val frames = ArrayList<Frame>()
     private var counter = 0
@@ -29,11 +30,11 @@ class FrameBuffer(private val dir: File, private val maxFrames: Int = 600) {
         @Synchronized get() = frames.size
 
     @Synchronized
-    fun add(bitmap: Bitmap, focusMs: Long) {
+    fun add(bitmap: Bitmap, focusMs: Long, at: Long = System.currentTimeMillis()) {
         // The focus time is in the name, so frames can be recovered if the app dies.
         val f = File(dir, String.format(java.util.Locale.US, "f_%06d_%d.jpg", counter++, focusMs))
         FileOutputStream(f).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-        frames.add(Frame(f, focusMs))
+        frames.add(Frame(f, focusMs, at))
         if (frames.size > maxFrames) thin()
     }
 
@@ -67,7 +68,10 @@ class FrameBuffer(private val dir: File, private val maxFrames: Int = 600) {
                 val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 android.graphics.BitmapFactory.decodeFile(f.path, opts)
                 if (f.length() == 0L || opts.outWidth <= 0) null else Triple(index, f, focus)
-            }.sortedBy { it.first }.map { Frame(it.second, it.third) }
+            }.sortedBy { it.first }.map {
+                // Each picture was written the moment it was taken.
+                Frame(it.second, it.third, it.second.lastModified())
+            }
         }
     }
 }

@@ -20,26 +20,44 @@ private fun File.writeSafely(text: String) {
 }
 
 /**
- * Whether Connect to Unbound is on. Off until Pierre turns it on. Kept apart from Lapse's other
- * settings, so this feature can never change them.
+ * Whether Connect to Unbound is on, and whether Unbound may find Lapse through his Google Drive. Both
+ * are off until Pierre turns them on. Kept apart from Lapse's other settings, so this feature can
+ * never change them.
  */
 object RemoteSettings {
     private const val FILE = "lapse_remote"
     private const val KEY_ON = "connect_to_unbound"
+    private const val KEY_DRIVE = "through_google_drive"
+    private const val KEY_PHONE = "phone_id"
 
     private val _on = MutableStateFlow(false)
     val on: StateFlow<Boolean> = _on.asStateFlow()
+    private val _drive = MutableStateFlow(false)
+    val drive: StateFlow<Boolean> = _drive.asStateFlow()
     @Volatile private var loaded = false
 
     fun init(context: Context) {
         if (loaded) return
-        _on.value = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
+        val saved = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        _on.value = saved.getBoolean(KEY_ON, false)
+        _drive.value = saved.getBoolean(KEY_DRIVE, false)
         loaded = true
     }
 
     fun set(context: Context, on: Boolean) {
         _on.value = on
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply()
+    }
+
+    fun setDrive(context: Context, on: Boolean) {
+        _drive.value = on
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DRIVE, on).apply()
+    }
+
+    /** What this phone is called in his Drive. A random number, made once. */
+    fun phoneId(context: Context): String {
+        val saved = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return saved.getString(KEY_PHONE, null) ?: java.util.UUID.randomUUID().toString().take(8).also { saved.edit().putString(KEY_PHONE, it).apply() }
     }
 }
 
@@ -174,4 +192,21 @@ object RemoteNotes {
             emptyMap()
         }
     }
+}
+
+/** The videos that wait in his Google Drive, in the no-backup folder. Losing it only means that they stay there until Unbound takes them. */
+class DriveVideos(context: Context) : SentVideos {
+    private val file = File(context.applicationContext.noBackupFilesDir, "drive_videos.json")
+
+    @Synchronized override fun all(): Map<String, Long> = try {
+        val o = JSONObject(file.readText())
+        o.keys().asSequence().associateWith { o.optLong(it) }
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    @Synchronized override fun put(sessionId: String, at: Long) = save(all() + (sessionId to at))
+    @Synchronized override fun remove(sessionId: String) = save(all() - sessionId)
+
+    private fun save(map: Map<String, Long>) = file.writeSafely(JSONObject(map).toString())
 }
