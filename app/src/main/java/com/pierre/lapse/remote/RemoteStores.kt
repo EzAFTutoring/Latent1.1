@@ -181,50 +181,66 @@ object RemoteNotes {
             val f = file ?: return
             val next = transform(_notes.value)
             _notes.value = next
-            val o = JSONObject()
-            next.forEach { (id, n) ->
-                o.put(id, JSONObject().apply {
-                    put("noteId", n.noteId)
-                    put("title", n.title)
-                    put("sha256", n.sha256 ?: JSONObject.NULL)
-                    put("bytes", n.bytes)
-                    put("width", n.width)
-                    put("height", n.height)
-                    put("videoMs", n.videoMs)
-                    put("measured", n.measured)
-                    if (n.notesAt > 0) {
-                        put("notesAt", n.notesAt)
-                        put("notesFrames", n.notesFrames)
-                        put("corner", n.corner ?: JSONObject.NULL)
-                        put("showsOriginal", n.showsOriginal)
-                    }
-                })
-            }
-            f.writeSafely(o.toString())
+            f.writeSafely(written(next).toString())
         }
+    }
+
+    private fun written(notes: Map<String, RemoteNote>): JSONObject {
+        val o = JSONObject()
+        notes.forEach { (id, n) ->
+            o.put(id, JSONObject().apply {
+                put("noteId", n.noteId)
+                put("title", n.title)
+                put("sha256", n.sha256 ?: JSONObject.NULL)
+                put("bytes", n.bytes)
+                put("width", n.width)
+                put("height", n.height)
+                put("videoMs", n.videoMs)
+                put("measured", n.measured)
+                if (n.notesAt > 0) {
+                    put("notesAt", n.notesAt)
+                    put("notesFrames", n.notesFrames)
+                    put("corner", n.corner ?: JSONObject.NULL)
+                    put("showsOriginal", n.showsOriginal)
+                }
+            })
+        }
+        return o
+    }
+
+    /** Everything, to move it to another phone. */
+    fun toMove(): JSONObject = written(_notes.value)
+
+    /** From another phone. What is known here already stays as it is. */
+    fun addMissing(moved: JSONObject) {
+        val more = read(moved)
+        change { all -> more + all }
+    }
+
+    private fun read(o: JSONObject): Map<String, RemoteNote> {
+        return o.keys().asSequence().mapNotNull { id ->
+            val n = o.optJSONObject(id) ?: return@mapNotNull null
+            id to RemoteNote(
+                noteId = n.optString("noteId"),
+                title = n.optString("title"),
+                sha256 = if (n.isNull("sha256")) null else n.optString("sha256").ifBlank { null },
+                bytes = n.optLong("bytes"),
+                width = n.optInt("width"),
+                height = n.optInt("height"),
+                videoMs = n.optLong("videoMs"),
+                measured = n.optBoolean("measured"),
+                notesAt = n.optLong("notesAt"),
+                notesFrames = n.optInt("notesFrames"),
+                corner = if (n.isNull("corner")) null else n.optString("corner").ifBlank { null },
+                showsOriginal = n.optBoolean("showsOriginal"),
+            )
+        }.toMap()
     }
 
     private fun load(f: File): Map<String, RemoteNote> {
         if (!f.exists()) return emptyMap()
         return try {
-            val o = JSONObject(f.readText())
-            o.keys().asSequence().mapNotNull { id ->
-                val n = o.optJSONObject(id) ?: return@mapNotNull null
-                id to RemoteNote(
-                    noteId = n.optString("noteId"),
-                    title = n.optString("title"),
-                    sha256 = if (n.isNull("sha256")) null else n.optString("sha256").ifBlank { null },
-                    bytes = n.optLong("bytes"),
-                    width = n.optInt("width"),
-                    height = n.optInt("height"),
-                    videoMs = n.optLong("videoMs"),
-                    measured = n.optBoolean("measured"),
-                    notesAt = n.optLong("notesAt"),
-                    notesFrames = n.optInt("notesFrames"),
-                    corner = if (n.isNull("corner")) null else n.optString("corner").ifBlank { null },
-                    showsOriginal = n.optBoolean("showsOriginal"),
-                )
-            }.toMap()
+            read(JSONObject(f.readText()))
         } catch (e: Exception) {
             emptyMap()
         }

@@ -210,11 +210,13 @@ fun SettingsScreen() {
             }
         }
 
+        MoveSection()
+
         SectionCard("Privacy") {
             Column {
                 Text(
-                    "Everything stays on this phone: videos, frames and stats. Nothing is uploaded. " +
-                        "A session only leaves your phone when you share or save it.",
+                    "Videos, frames and stats stay on this phone. A session only leaves it when you share or save it, " +
+                        "or for your own tablet, if you connect Unbound above.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -230,7 +232,7 @@ fun SettingsScreen() {
         }
 
         Text(
-            "Lapse 1.4.0",
+            "Lapse ${com.pierre.lapse.data.Mover.versionOf(context)}",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()

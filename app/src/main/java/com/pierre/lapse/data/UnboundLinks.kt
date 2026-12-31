@@ -47,26 +47,27 @@ object UnboundLinks {
     private fun load(f: File): Map<String, NoteRef> {
         if (!f.exists()) return emptyMap()
         return try {
-            val o = JSONObject(f.readText())
-            o.keys().asSequence().mapNotNull { id ->
-                val n = o.optJSONObject(id) ?: return@mapNotNull null
-                val notebookId = n.optString("note").takeIf(StudyLinks::isId) ?: return@mapNotNull null
-                val x = n.optDouble("x").takeIf { it.isFinite() }
-                val y = n.optDouble("y").takeIf { it.isFinite() }
-                val zoom = n.optDouble("zoom").takeIf { it.isFinite() && it > 0 }
-                val spot = x != null && y != null && zoom != null
-                id to NoteRef(
-                    notebookId,
-                    x.takeIf { spot }, y.takeIf { spot }, zoom.takeIf { spot },
-                    n.optString("title").takeIf { n.has("title") && it.isNotBlank() },
-                )
-            }.toMap()
+            read(JSONObject(f.readText()))
         } catch (e: Exception) {
             emptyMap()
         }
     }
 
-    private fun save(f: File, links: Map<String, NoteRef>) {
+    private fun read(o: JSONObject): Map<String, NoteRef> = o.keys().asSequence().mapNotNull { id ->
+        val n = o.optJSONObject(id) ?: return@mapNotNull null
+        val notebookId = n.optString("note").takeIf(StudyLinks::isId) ?: return@mapNotNull null
+        val x = n.optDouble("x").takeIf { it.isFinite() }
+        val y = n.optDouble("y").takeIf { it.isFinite() }
+        val zoom = n.optDouble("zoom").takeIf { it.isFinite() && it > 0 }
+        val spot = x != null && y != null && zoom != null
+        id to NoteRef(
+            notebookId,
+            x.takeIf { spot }, y.takeIf { spot }, zoom.takeIf { spot },
+            n.optString("title").takeIf { n.has("title") && it.isNotBlank() },
+        )
+    }.toMap()
+
+    private fun written(links: Map<String, NoteRef>): JSONObject {
         val o = JSONObject()
         links.forEach { (id, n) ->
             o.put(id, JSONObject().apply {
@@ -79,6 +80,20 @@ object UnboundLinks {
                 n.title?.let { put("title", it) }
             })
         }
+        return o
+    }
+
+    /** Everything, to move it to another phone. */
+    fun toMove(): JSONObject = written(_links.value)
+
+    /** From another phone. What is linked here already stays as it is. */
+    fun addMissing(moved: JSONObject) {
+        val more = read(moved)
+        mutate { all -> more + all }
+    }
+
+    private fun save(f: File, links: Map<String, NoteRef>) {
+        val o = written(links)
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeText(o.toString())
         if (!tmp.renameTo(f)) {
