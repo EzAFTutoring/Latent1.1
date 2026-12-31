@@ -82,6 +82,31 @@ class FakeRecorder(private val dir: File) : LinkRecorder {
     override fun finishedFor(noteId: String) = synchronized(this) { finished.filter { it.noteId == noteId } }
     override fun videoOf(sessionId: String): File? = videos[sessionId]
     override fun deviceName() = "Pixel test"
+
+    /** A session that he started on the phone himself. */
+    @Synchronized fun recordAlone(id: String): FinishedSession {
+        val video = File(dir, "$id.mp4").apply { writeBytes(ByteArray(300_000) { (it * 7).toByte() }) }
+        videos[id] = video
+        return FinishedSession(id, "", "", 1_767_000_100_000L, 60_000, 5_000, video.length(), VideoHash.sha256(video), 720, 960, listOf(0, 1_000)).also { finished += it }
+    }
+
+    val kept = ConcurrentHashMap<String, Pair<NotesAbout, ByteArray>>()
+    @Volatile var arrivingFile: File? = null
+    override fun waiting() = synchronized(this) { finished.filter { !it.hasNotes }.sortedByDescending { it.startedAt } }
+    @Synchronized override fun match(sessionId: String, noteId: String, title: String): Refusal? {
+        val i = finished.indexOfFirst { it.sessionId == sessionId }
+        if (i < 0) return Refusal(RefusalReason.NOT_FOUND, "That session is not on the phone any more.")
+        if (finished[i].noteId.isEmpty()) finished[i] = finished[i].copy(noteId = noteId, title = title)
+        return null
+    }
+    override fun placeForNotes(sessionId: String): File? =
+        if (videos.containsKey(sessionId)) File(dir, "arriving-$sessionId.mp4").also { arrivingFile = it } else null
+    @Synchronized override fun keepNotes(about: NotesAbout, arrived: File): Refusal? {
+        kept[about.sessionId] = about to arrived.readBytes()
+        val i = finished.indexOfFirst { it.sessionId == about.sessionId }
+        finished[i] = finished[i].copy(hasNotes = true)
+        return null
+    }
 }
 
 class MemoryTablets : TabletStore {
@@ -130,6 +155,9 @@ class PretendTablet(private val socket: Socket, private val cipher: LinkCipher?)
     private val input = socket.getInputStream()
     private val output = socket.getOutputStream()
     val sentFrames = mutableListOf<ByteArray>()
+
+    /** What the phone said instead of `go`. */
+    var refused: JSONObject? = null
 
     fun send(json: JSONObject) = sendRaw(json.toString().toByteArray(Charsets.UTF_8))
 
