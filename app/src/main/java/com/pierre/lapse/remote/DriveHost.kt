@@ -36,12 +36,19 @@ class DriveHost(
     private var list: String? = null
     private val denied = LinkedHashSet<String>()
 
+    /** Tablets that were read and not asked about yet. Kept here, because the connection may break right after the file is gone. */
+    private val waiting = LinkedHashMap<String, Tablet>()
+
     /** Blocks. Throws when there is no connection or Google says no; the next turn goes on from there. */
     fun turn() {
         refresh()
         // First who this phone is, so that a tablet finds it before anybody was allowed.
         writeCard()
-        place.list(TABLETS).forEach { answer(it.name) }
+        place.list(TABLETS).forEach { read(it.name) }
+        while (waiting.isNotEmpty()) waiting.entries.first().let { (id, tablet) ->
+            waiting -= id
+            answer(id, tablet)
+        }
         writeSessions()
         place.list(WANTS).forEach { send(it.name) }
         tidy()
@@ -66,8 +73,8 @@ class DriveHost(
         card = text
     }
 
-    /** A tablet left a key. It leaves the Drive at once, whatever he answers. */
-    private fun answer(name: String) {
+    /** A tablet left a key. It leaves the Drive at once, before he is even asked. */
+    private fun read(name: String) {
         val asked = place.read(name)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() }
         // It is meant for another phone of his.
         if (asked != null && asked.optString("phone") != phoneId) return
@@ -75,16 +82,17 @@ class DriveHost(
         val id = name.removePrefix(TABLETS)
         val good = key != null && key.size == LinkCipher.KEY_BYTES && LinkServer.nsdId(key) == id
         // An old one is from a tablet that no longer waits for it.
-        val waits = asked != null && now() - asked.optLong("asked") < WAITS_MS
-        if (!good || !waits) {
-            place.delete(name)
-            return
+        if (good && now() - asked!!.optLong("asked") < WAITS_MS && tablets.byAddress(ADDRESS + id) == null) {
+            val device = asked.optString("device").replace(Regex("\\p{Cntrl}"), " ").trim().take(60).ifBlank { "A tablet" }
+            waiting[id] = Tablet(ADDRESS + id, device, key!!, now())
         }
-        val device = asked!!.optString("device").replace(Regex("\\p{Cntrl}"), " ").trim().take(60).ifBlank { "A tablet" }
         place.delete(name)
-        if (approver.ask(device, false)) {
+    }
+
+    private fun answer(id: String, tablet: Tablet) {
+        if (approver.ask(tablet.name, false)) {
             denied -= id
-            tablets.save(Tablet(ADDRESS + id, device, key!!, now()))
+            tablets.save(tablet)
         } else denied += id
         writeCard()
     }
