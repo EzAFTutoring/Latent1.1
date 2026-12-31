@@ -117,7 +117,7 @@ fun RemoteLinkHost(
             text = {
                 Text(
                     if (request.again) "This tablet was allowed before but lost its key. Allow it again only if you just reinstalled Unbound."
-                    else "It will be able to start, pause and stop sessions, and get the videos of sessions it started. You can remove it in Settings."
+                    else "It will be able to start, pause and stop sessions, and get their videos to put your notes into them. You can remove it in Settings."
                 )
             },
             confirmButton = { TextButton(onClick = { request.allow() }) { Text("Allow") } },
@@ -254,13 +254,25 @@ fun RemoteSection() {
                 Switch(checked = drive, onCheckedChange = { want -> if (want) signInToGoogle() else DriveRoad.turnOff() })
             }
             Text(
-                sending?.let { "Sending the video of $it to your Drive." } ?: driveLine.ifBlank {
+                sending ?: driveLine.ifBlank {
                     if (drive) "Starting." else "Off: Lapse never signs in or uses the internet. With it on, no Bluetooth pairing is needed, and videos also come through when the tablet is on another network. Use the same Google account as in Unbound."
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )
             if (drive && signIn) TextButton(onClick = { signInToGoogle() }) { Text("Sign in to Google") }
+            val alsoOwn by RemoteSettings.alsoOwn.collectAsState()
+            if (on || drive) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Notes in sessions I start here too", Modifier.weight(1f))
+                    Switch(checked = alsoOwn, onCheckedChange = { RemoteSettings.setAlsoOwn(context, it) })
+                }
+                Text(
+                    "Unbound puts what you wrote during a session into its video, and it shows in Sessions by itself. If this is off, only sessions that you start from a note get it. The original video is always kept.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
             if (tablets.isNotEmpty()) {
                 Text("Allowed tablets", fontWeight = FontWeight.Medium)
                 tablets.forEach { t ->

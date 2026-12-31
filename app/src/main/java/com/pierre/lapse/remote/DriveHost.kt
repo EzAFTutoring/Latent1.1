@@ -31,6 +31,8 @@ class DriveHost(
     private val now: () -> Long = System::currentTimeMillis,
     /** Told the title of a video on its way up, and null when it is there. */
     private val sending: (String?) -> Unit = {},
+    /** The same for a video with notes on its way here. */
+    private val taking: (String?) -> Unit = {},
 ) {
     private var card: String? = null
     private var list: String? = null
@@ -51,6 +53,7 @@ class DriveHost(
         }
         writeSessions()
         place.list(WANTS).forEach { send(it.name) }
+        place.list(KEPT).forEach { take(it.name) }
         tidy()
     }
 
@@ -111,6 +114,8 @@ class DriveHost(
         val id = name.removePrefix(WANTS)
         val asked = place.read(name)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() } ?: return
         val allowed = tablets.all().any { LinkServer.nsdId(it.key) == asked.optString("tablet") }
+        val noteId = asked.optString("noteId")
+        if (allowed && noteId.isNotBlank()) recorder.match(id, noteId, LinkServer.titleIn(asked))
         val video = if (allowed) recorder.videoOf(id) else null
         if (video != null && place.list(VIDEOS + id).none { it.name == VIDEOS + id }) {
             sending(sessions().firstOrNull { it.sessionId == id }?.title ?: "A video")
@@ -123,6 +128,28 @@ class DriveHost(
         }
         // Another phone may have it, so only the one that knows the session takes the request away.
         if (video != null || sessions().any { it.sessionId == id }) place.delete(name)
+    }
+
+    /** Unbound left a video with his notes in it. */
+    private fun take(name: String) {
+        val id = name.removePrefix(KEPT)
+        val m = place.read(name)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() } ?: return
+        val about = LinkServer.aboutIn(m.put("sessionId", id))
+        val target = recorder.placeForNotes(id)
+        // Another phone may know this session, so only that one takes it.
+        if (target == null) return
+        val allowed = tablets.all().any { LinkServer.nsdId(it.key) == m.optString("tablet") }
+        if (allowed && about != null && about.bytes <= LinkServer.MOST_BYTES) {
+            taking(about.title)
+            try {
+                if (place.fetch(NOTES + id, target.path) && target.length() == about.bytes && VideoHash.sha256(target).equals(about.sha256, ignoreCase = true)) recorder.keepNotes(about, target)
+            } finally {
+                target.delete()
+                taking(null)
+            }
+        }
+        place.delete(NOTES + id)
+        place.delete(name)
     }
 
     private fun tidy() {
@@ -141,6 +168,9 @@ class DriveHost(
         const val TABLETS = "lapse/tablet/"
         const val WANTS = "lapse/want/"
         const val VIDEOS = "lapse/video/"
+        /** A video with his notes in it, and what there is to know about it. The second one is written last. */
+        const val NOTES = "lapse/notes/"
+        const val KEPT = "lapse/kept/"
 
         /** In place of a Bluetooth address, for a tablet that came through his Drive. */
         const val ADDRESS = "drive:"

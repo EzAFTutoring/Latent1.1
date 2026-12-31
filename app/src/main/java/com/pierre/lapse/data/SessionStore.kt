@@ -42,6 +42,7 @@ object SessionStore {
         val s = get(id) ?: return
         s.videoPath?.let { File(it).delete() }
         s.thumbPath?.let { File(it).delete() }
+        NotesVideo.files(sessionsDir(), id).forEach { it.delete() }
         mutate { list -> list.filterNot { it.id == id } }
     }
 

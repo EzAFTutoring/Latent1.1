@@ -50,7 +50,7 @@ object DriveRoad {
     private val _signIn = MutableStateFlow(false)
     val signIn: StateFlow<Boolean> = _signIn.asStateFlow()
 
-    /** The title of the video on its way up. */
+    /** What is on its way, in a sentence. */
     private val _sending = MutableStateFlow<String?>(null)
     val sending: StateFlow<String?> = _sending.asStateFlow()
 
@@ -126,7 +126,8 @@ object DriveRoad {
         val place = DrivePlace(JavaWeb(), google::key)
         return DriveHost(
             RemoteSettings.phoneId(app), place, { place.refresh() }, RemoteLink.Recorder, RemoteLink::finishedSessions, RemoteTablets.of(app),
-            RemoteLink::ask, DriveVideos(app), sending = { _sending.value = it },
+            RemoteLink::ask, DriveVideos(app), sending = { t -> _sending.value = t?.let { "Sending the video of $it to your Drive." } },
+            taking = { t -> _sending.value = t?.let { "Getting the video of $it with your notes." } },
         )
     }
 

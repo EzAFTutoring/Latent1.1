@@ -28,12 +28,17 @@ object RemoteSettings {
     private const val FILE = "lapse_remote"
     private const val KEY_ON = "connect_to_unbound"
     private const val KEY_DRIVE = "through_google_drive"
+    private const val KEY_OWN = "also_started_here"
     private const val KEY_PHONE = "phone_id"
 
     private val _on = MutableStateFlow(false)
     val on: StateFlow<Boolean> = _on.asStateFlow()
     private val _drive = MutableStateFlow(false)
     val drive: StateFlow<Boolean> = _drive.asStateFlow()
+
+    /** Unbound may also put his notes into sessions that he starts on the phone. On, and it matters only while one of the two above is on. */
+    private val _alsoOwn = MutableStateFlow(true)
+    val alsoOwn: StateFlow<Boolean> = _alsoOwn.asStateFlow()
     @Volatile private var loaded = false
 
     fun init(context: Context) {
@@ -41,6 +46,7 @@ object RemoteSettings {
         val saved = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         _on.value = saved.getBoolean(KEY_ON, false)
         _drive.value = saved.getBoolean(KEY_DRIVE, false)
+        _alsoOwn.value = saved.getBoolean(KEY_OWN, true)
         loaded = true
     }
 
@@ -52,6 +58,11 @@ object RemoteSettings {
     fun setDrive(context: Context, on: Boolean) {
         _drive.value = on
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_DRIVE, on).apply()
+    }
+
+    fun setAlsoOwn(context: Context, on: Boolean) {
+        _alsoOwn.value = on
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(KEY_OWN, on).apply()
     }
 
     /** What this phone is called in his Drive. A random number, made once. */
@@ -123,6 +134,13 @@ data class RemoteNote(
     val videoMs: Long = 0,
     /** True once the video's facts are measured and `finished` could go out. */
     val measured: Boolean = false,
+    /** When the video with his notes came from Unbound, or 0. It is in the name of its files, see NotesVideo. */
+    val notesAt: Long = 0,
+    val notesFrames: Int = 0,
+    /** Where the timer goes in it. */
+    val corner: String? = null,
+    /** He wants to see this session as it was filmed. */
+    val showsOriginal: Boolean = false,
 )
 
 /**
@@ -145,9 +163,18 @@ object RemoteNotes {
         }
     }
 
+    /** For the screens, which may come before the link was ever used. */
+    fun of(context: Context): StateFlow<Map<String, RemoteNote>> {
+        init(context)
+        return notes
+    }
+
     fun get(sessionId: String?): RemoteNote? = sessionId?.let { _notes.value[it] }
 
     fun put(sessionId: String, note: RemoteNote) = change { it + (sessionId to note) }
+
+    /** Only if the session belongs to a note. */
+    fun change(sessionId: String, use: (RemoteNote) -> RemoteNote) = change { all -> all[sessionId]?.let { all + (sessionId to use(it)) } ?: all }
 
     private fun change(transform: (Map<String, RemoteNote>) -> Map<String, RemoteNote>) {
         synchronized(lock) {
@@ -165,6 +192,12 @@ object RemoteNotes {
                     put("height", n.height)
                     put("videoMs", n.videoMs)
                     put("measured", n.measured)
+                    if (n.notesAt > 0) {
+                        put("notesAt", n.notesAt)
+                        put("notesFrames", n.notesFrames)
+                        put("corner", n.corner ?: JSONObject.NULL)
+                        put("showsOriginal", n.showsOriginal)
+                    }
                 })
             }
             f.writeSafely(o.toString())
@@ -186,6 +219,10 @@ object RemoteNotes {
                     height = n.optInt("height"),
                     videoMs = n.optLong("videoMs"),
                     measured = n.optBoolean("measured"),
+                    notesAt = n.optLong("notesAt"),
+                    notesFrames = n.optInt("notesFrames"),
+                    corner = if (n.isNull("corner")) null else n.optString("corner").ifBlank { null },
+                    showsOriginal = n.optBoolean("showsOriginal"),
                 )
             }.toMap()
         } catch (e: Exception) {
