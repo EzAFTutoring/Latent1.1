@@ -61,6 +61,10 @@ A longer length ends the connection.
 | `stop` | none | `status`. Always saves, never throws away |
 | `sessions` | `noteId` | `sessions` |
 | `video` | `sessionId`, `from` (bytes) | `chunk` messages, or `refused` |
+| `waiting` | none | `waiting` (since 1.6.0) |
+| `match` | `sessionId`, `noteId`, `noteTitle` | `matched`, or `refused` (since 1.6.0) |
+| `keep` | `sessionId`, `noteId`, `noteTitle`, `bytes`, `sha256`, `window` | `go`, or `refused` (since 1.6.0) |
+| `piece` | `sessionId`, `from`, `last` | After the last one `kept`, or `refused` (since 1.6.0) |
 
 Unknown types, unknown fields and messages that are not JSON are ignored.
 
@@ -108,6 +112,26 @@ Unknown types, unknown fields and messages that are not JSON are ignored.
   end gives one empty chunk with `last` true. To go on after a dropped connection, ask again from
   the byte where it stopped.
 
+## His notes in the video (since 1.6.0)
+
+Unbound puts what he wrote during a session into a copy of its video and sends that back. Lapse shows
+it in Sessions in place of the original, which is always kept, with a switch between the two.
+
+- `recorded` comes from Lapse by itself, like `finished`, when he finishes a session that he started on
+  the phone. Its session has an empty `noteId`.
+- `waiting.list` has the sessions of the last 14 days with a video that has no notes in it yet, newest
+  first, at most 12: ones that belong to a note, and ones with an empty `noteId`. If he turned **Notes in
+  sessions I start here too** off, only the first kind.
+- `match` says which note a session belongs to. Until a video with notes came back, it can change.
+- `keep` announces a video of `bytes` bytes. `window` is where his notes are in it, as four parts of the
+  video from 0 to 1: left, top, right, bottom. Lapse puts its timer where it covers the least of it.
+  Only over Wi-Fi, at most 300 MB. It answers `go`, `{"type":"go","sessionId":"..."}`.
+- `piece`: right after this JSON comes a second framed message with the raw bytes, at most 256 KiB, as with
+  `chunk`. `from` is where they start. After the one with `last` true, Lapse checks the size and the SHA-256
+  and answers `{"type":"kept","sessionId":"..."}`. If the connection breaks before that, nothing is kept
+  and the tablet starts over with `keep`.
+- A session in any list has `notes` true once a video with notes came back.
+
 ## Refusals
 
 | `why` | When |
@@ -115,16 +139,18 @@ Unknown types, unknown fields and messages that are not JSON are ignored.
 | `not-ready` | Lapse is not on screen, so Android does not let it start the camera |
 | `busy` | A session is already running or saving |
 | `no-camera` | The camera is on in Lapse but Lapse is not allowed to use it |
-| `storage-full` | Less than 500 MB free on the phone |
+| `storage-full` | Less than 500 MB free on the phone, or no room for a video with notes |
 | `not-found` | `start` without `noteId`, or a `video` that is not on the phone or starts past its end |
-| `wifi-only` | `video` over Bluetooth |
+| `wifi-only` | `video` or `keep` over Bluetooth |
+| `damaged` | A video with notes did not arrive in one piece |
 
 `say` is always one plain sentence that Unbound can show Pierre as it is.
 
 ## What Lapse keeps
 
-- `noteId` and `noteTitle` with each session it started, in `remote_sessions.json`, next to the
-  sessions. `sessions.json` and the videos are never changed by the link, only read.
+- `noteId` and `noteTitle` with each session that belongs to a note, in `remote_sessions.json`, next to
+  the sessions, and when a video with notes came. `sessions.json` and the original videos are never
+  changed by the link, only read. A video with notes is `<session>-notes-<time>.mp4` beside the original.
 - Allowed tablets and their keys in the app's no-backup folder, so the keys stay out of cloud
   backups. Settings lists them, each with a Remove button. Removing ends its connections.
 
@@ -143,8 +169,10 @@ Lapse only ever touches names that start with `lapse/`. Every file is JSON excep
 | `lapse/phone/<phone>` | Lapse | `version`, `app`, `device`, `allowed` and `denied`: lists of tablet IDs |
 | `lapse/sessions/<phone>` | Lapse | `version`, `list`: its newest 60 sessions that belong to a note, as in `sessions` |
 | `lapse/tablet/<id>` | Unbound | `version`, `app`, `phone`, `device`, `key` (base64 of 32 bytes), `asked` (ms) |
-| `lapse/want/<session>` | Unbound | `version`, `tablet` (its ID), `asked` (ms) |
+| `lapse/want/<session>` | Unbound | `version`, `tablet` (its ID), `noteId`, `noteTitle`, `asked` (ms) |
 | `lapse/video/<session>` | Lapse | The video itself |
+| `lapse/notes/<session>` | Unbound | The video with his notes in it |
+| `lapse/kept/<session>` | Unbound | The fields of `keep`, and `tablet`. Written last, when the video is complete |
 
 `<phone>` is a random ID that Lapse makes once. `<id>` is the same as the TXT record `id` on Wi-Fi: the
 first 8 hex characters of the SHA-256 of the tablet's key.
@@ -159,6 +187,9 @@ first 8 hex characters of the SHA-256 of the tablet's key.
    allowed tablet and only for a session that was started from a tablet, and deletes the request.
 5. The tablet checks the size and the SHA-256, and deletes the video from his Drive. Lapse deletes what
    nobody fetched after 7 days.
+
+6. Unbound leaves a video with his notes as `lapse/notes/` and `lapse/kept/`. Lapse takes it only from an
+   allowed tablet, checks it, and deletes both.
 
 Lapse looks every 6 seconds while it is on screen, and every 30 seconds while it records. It cannot
 answer while it is closed. Turning the switch off deletes this phone's files from his Drive.
