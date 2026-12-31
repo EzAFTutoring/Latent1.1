@@ -72,12 +72,20 @@ def start():
 def alive(where):
     crash = shell("logcat -d -b crash")
     if P in crash or not shell(f"pidof {P}").strip(): shot("crash"); fail("it crashed: " + where)
+def hold():
+    """Pause. The buttons hide during a session: the first tap brings them back. The clock never rests, so nothing can be looked up then."""
+    w, h = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    for _ in range(4):
+        shell(f"input tap {w // 2} {h * 3 // 10}"); time.sleep(0.8)
+        shell(f"input tap {w // 2} {int(h * 0.8995)}"); time.sleep(1)
+        if find("Resume") is not None: return
+    shot("not-paused"); fail("cannot pause")
 def record(first, pause, second):
     before = len(sessions())
     tapn(record_button()); time.sleep(first)
     alive("while recording"); shot("recording")
-    tap("Pause"); time.sleep(pause); tap("Resume"); time.sleep(second)
-    tap("Stop"); tap("Save")
+    hold(); shot("paused"); time.sleep(pause); tap("Resume"); time.sleep(second)
+    hold(); tap("Stop"); tap("Save")
     end = time.time() + 120
     while len(sessions()) == before:
         if time.time() > end: shot("not-saved"); fail("the session was not saved")
