@@ -1,12 +1,13 @@
 # Lapse link for Unbound, version 1
 
-Lapse on the phone answers; Unbound on the tablet asks. This is the final message format on branch
-`unbound-remote`. The code is in `app/src/main/java/com/pierre/lapse/remote/`, and
+Lapse on the phone answers; Unbound on the tablet asks. Since Lapse 1.5.0 there is a third road,
+through his Google Drive (see the end), and sessions carry the time of each picture (`frameAt`). The code is in `app/src/main/java/com/pierre/lapse/remote/`, and
 `app/src/test/java/com/pierre/lapse/remote/PretendTablet.kt` is a small tablet that follows this
 file, which may help when building Unbound's side.
 
-Nothing happens until **Connect to Unbound** is turned on in Lapse's Settings. With it off, Lapse
-opens no connection and asks for no permission.
+Nothing happens until **Connect to Unbound** or **Find each other through Google Drive** is turned on
+in Lapse's Settings. With both off, Lapse opens no connection and asks for no permission. With only
+the second one on, Lapse listens on Wi-Fi and never uses Bluetooth.
 
 ## Roads
 
@@ -98,6 +99,10 @@ Unknown types, unknown fields and messages that are not JSON are ignored.
 - `sessions.list` has only sessions started from a tablet for that `noteId`, oldest first. A
   session without a video (camera off) has `videoMs` 0, `bytes` 0, `sha256` null, `width` and
   `height` 0.
+- `frameAt` (since 1.5.0) in a session: for every picture of the video, in order, the milliseconds
+  from `startedAt` to when it was taken, by the phone's clock, so breaks count. Unbound uses it to
+  show the writing of the same moment. It is left out for sessions from before 1.5.0, and in
+  `sessions` for all but the newest 100, so that a message stays under 1 MiB.
 - `chunk`: right after this JSON comes a second framed message with the raw video bytes, at most
   256 KiB. `from` is where those bytes start. The last chunk has `last` true. Asking from the exact
   end gives one empty chunk with `last` true. To go on after a dropped connection, ask again from
@@ -122,3 +127,38 @@ Unknown types, unknown fields and messages that are not JSON are ignored.
   sessions. `sessions.json` and the videos are never changed by the link, only read.
 - Allowed tablets and their keys in the app's no-backup folder, so the keys stay out of cloud
   backups. Settings lists them, each with a Remove button. Removing ends its connections.
+
+## Through Google Drive
+
+Off until he turns on **Find each other through Google Drive** in Lapse and in Unbound, and signs in to
+the same Google account in both. It replaces the Bluetooth pairing, and brings videos when the phone
+and the tablet are on different networks. Start, pause and stop never go this way.
+
+Both apps belong to the same Google Cloud project and ask only for `drive.appdata`, so they share one
+hidden folder and see nothing else of his Drive. Unbound also keeps its sync there, under other names.
+Lapse only ever touches names that start with `lapse/`. Every file is JSON except the videos.
+
+| Name | Written by | What |
+|---|---|---|
+| `lapse/phone/<phone>` | Lapse | `version`, `app`, `device`, `allowed` and `denied`: lists of tablet IDs |
+| `lapse/sessions/<phone>` | Lapse | `version`, `list`: its newest 60 sessions that belong to a note, as in `sessions` |
+| `lapse/tablet/<id>` | Unbound | `version`, `app`, `phone`, `device`, `key` (base64 of 32 bytes), `asked` (ms) |
+| `lapse/want/<session>` | Unbound | `version`, `tablet` (its ID), `asked` (ms) |
+| `lapse/video/<session>` | Lapse | The video itself |
+
+`<phone>` is a random ID that Lapse makes once. `<id>` is the same as the TXT record `id` on Wi-Fi: the
+first 8 hex characters of the SHA-256 of the tablet's key.
+
+1. The tablet lists `lapse/phone/`. He picks his phone. The tablet makes a random key and writes
+   `lapse/tablet/<id>` for that phone.
+2. Lapse, while it is on screen, reads it, **deletes it at once** so that the key does not stay in his
+   Drive, and asks "Let *tablet* control Lapse?" as always. It then writes the ID to `allowed` or
+   `denied`. A request that is older than 10 minutes, broken, or for another phone asks nobody.
+3. From then on the tablet has a key, so Wi-Fi works as described above, without Bluetooth ever.
+4. For a video, the tablet writes `lapse/want/<session>`. Lapse sends the video only then, only for an
+   allowed tablet and only for a session that was started from a tablet, and deletes the request.
+5. The tablet checks the size and the SHA-256, and deletes the video from his Drive. Lapse deletes what
+   nobody fetched after 7 days.
+
+Lapse looks every 6 seconds while it is on screen, and every 30 seconds while it records. It cannot
+answer while it is closed. Turning the switch off deletes this phone's files from his Drive.

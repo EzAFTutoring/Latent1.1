@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import java.io.File
 
-/** Stores every session as JSON in the app's private files. Nothing leaves the phone. */
+/** Stores every session as JSON in the app's private files. Nothing here leaves the phone by itself. */
 object SessionStore {
     private val lock = Any()
     private var file: File? = null
