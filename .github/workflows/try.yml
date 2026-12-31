@@ -18,6 +18,7 @@ jobs:
         with:
           gradle-version: "8.9"
       - run: nohup bash tools/start-emulator.sh > /tmp/start-emulator.log 2>&1 &
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
       - run: |
           gradle :app:assembleDebug
           cp app/build/outputs/apk/debug/*.apk /tmp/new.apk

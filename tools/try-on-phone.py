@@ -13,7 +13,7 @@ def shot(name):
     shots += 1
     png = subprocess.run([adb, "exec-out", "screencap", "-p"], capture_output=True).stdout
     open("s.png", "wb").write(png)
-    subprocess.run(["convert", "s.png", "-resize", "600x", "-quality", "72", "s.jpg"])
+    if subprocess.run("convert s.png -resize 600x -quality 72 s.jpg", shell=True).returncode: subprocess.run(["cp", "s.png", "s.jpg"])
     data = base64.b64encode(open("s.jpg", "rb").read()).decode()
     print(f"SHOT-BEGIN {shots:02d}-{name}.jpg")
     for i in range(0, len(data), 200): print(data[i:i + 200])
