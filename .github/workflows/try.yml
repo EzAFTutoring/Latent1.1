@@ -1,0 +1,31 @@
+name: Try on an emulated phone
+on:
+  push:
+    branches: [try-on-phone]
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - run: nohup bash tools/start-emulator.sh > /tmp/start-emulator.log 2>&1 &
+      - run: |
+          gradle :app:assembleDebug
+          cp app/build/outputs/apk/debug/*.apk /tmp/new.apk
+          git worktree add /tmp/old origin/unbound-remote
+          cd /tmp/old && gradle :app:assembleDebug
+          cp app/build/outputs/apk/debug/*.apk /tmp/old.apk
+          gradle --stop
+          touch /tmp/build-done
+      - run: |
+          timeout 600 bash -c 'until [ -f /tmp/emulator-ready ]; do [ ! -f /tmp/emulator-failed ] || exit 1; sleep 3; done' || { cat /tmp/start-emulator.log; exit 1; }
+      - run: python3 tools/try-on-phone.py /tmp/old.apk /tmp/new.apk
